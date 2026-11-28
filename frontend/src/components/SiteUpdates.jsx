@@ -26,7 +26,7 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
     <tbody>{rows.map(update => <tr key={update.id}>
       <th scope="row" className="nowrap">
         Update #{update.id}
-        <div className="explanation">Alloc #{update.allocationId}</div>
+        <div className="explanation">{update.allocationId ? `Allocation #${update.allocationId}` : 'Progress only'}</div>
       </th>
       <td data-label="Work date" className="nowrap">{day(update.workDate)}</td>
       <td data-label="Hours" className="nowrap">{update.recordedHours == null ? 'Not reported' : `${update.recordedHours} h`}</td>
@@ -75,9 +75,11 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
 
 export function SiteUpdates({ workflow, busy, mutate }) {
   const [allocationId, setAllocationId] = useState('')
-  const { allocations, permissions, updates } = workflow
+  const [progressDate, setProgressDate] = useState('')
+  const { task, allocations, baselines, permissions, updates } = workflow
   if (!permissions.submitHours && !permissions.approveHours) return null
 
+  const progressCanBeSubmitted = Boolean(baselines[0]?.tasks.length)
   const selected = allocations.find(row => String(row.id) === allocationId)
   const current = updates.filter(row => row.allocationId === selected?.id && row.status === 'APPROVED')
   const submitted = updates.filter(row => row.status === 'SUBMITTED')
@@ -87,8 +89,8 @@ export function SiteUpdates({ workflow, busy, mutate }) {
   return <section>
     <h3>Site updates</h3>
     <p className="role-banner">{permissions.submitHours && !permissions.approveHours
-      ? 'Site Officer view: submit hours, progress %, or a finish date against an approved allocation. A manager must approve updates before they count in reports.'
-      : 'Project Manager view: review updates submitted by site officers to approve, reject, or withdraw them.'}</p>
+      ? 'Record progress for this activity, or record hours against a worker allocation. A manager reviews each submission before it appears in reports.'
+      : 'Review site updates, then approve, reject, or withdraw them. Approved entries appear in reports.'}</p>
 
     <h4>Awaiting approval ({submitted.length})</h4>
     <SiteUpdateRows rows={submitted} busy={busy} mutate={mutate} permissions={permissions}
@@ -104,8 +106,43 @@ export function SiteUpdates({ workflow, busy, mutate }) {
         emptyMessage="No historical updates." />
     </details>}
 
+    {permissions.submitHours && !progressCanBeSubmitted && <div className="next-step">
+      <strong>Approve the project schedule first</strong>
+      <p>A project manager must approve a baseline containing this activity before site progress can be submitted.</p>
+    </div>}
+
+    {permissions.submitHours && progressCanBeSubmitted && <div className="allocation-form">
+      <h4>Report activity progress</h4>
+      <p className="explanation">Use this when you have a progress update but no worker hours to record. Choose the date the progress was observed.</p>
+      <ActionForm button="Submit progress" pendingLabel="Submitting..." icon="send" resetOnSuccess busy={busy} onSave={async values => {
+        const pct = values.get('progressPercent')
+        await mutate('/site-updates', 'POST', {
+          taskId: task.sharedId ?? task.id,
+          workDate: values.get('workDate'),
+          progressPercent: pct === '' ? undefined : Number(pct),
+          actualFinishDate: values.get('actualFinishDate') || undefined,
+          note: values.get('note').trim() || undefined,
+          supersedesId: values.get('correction') ? Number(values.get('correction')) : undefined
+        })
+        setProgressDate('')
+        return 'Progress submitted for approval.'
+      }}>
+        <label>Work date<input name="workDate" type="date" value={progressDate} onChange={event => setProgressDate(event.target.value)} required /></label>
+        {updates.some(row => row.allocationId == null && row.status === 'APPROVED' && row.isCurrent && day(row.workDate) === progressDate) &&
+          <label>Approved entry to correct<select name="correction" required>
+            <option value="">Choose an approved update</option>
+            {updates.filter(row => row.allocationId == null && row.status === 'APPROVED' && row.isCurrent && day(row.workDate) === progressDate)
+              .map(row => <option key={row.id} value={row.id}>Update #{row.id} · {row.progressPercent}%</option>)}
+          </select></label>}
+        <label>Progress % <span className="field-hint">(0 to 100)</span><input name="progressPercent" type="number" min="0" max="100" step="1" /></label>
+        <label>Actual finish date <span className="field-hint">(if finished)</span><input name="actualFinishDate" type="date" /></label>
+        <label>Site note <span className="field-hint">(optional)</span><textarea name="note" /></label>
+      </ActionForm>
+    </div>}
+
     {permissions.submitHours && (allocations.length ? <div className="allocation-form">
-      <h4>Submit site update</h4>
+      <h4>Record worker hours</h4>
+      <p className="explanation">Choose an approved allocation to report hours worked on its date.</p>
       <label>Site allocation<select value={allocationId} onChange={event => setAllocationId(event.target.value)} disabled={busy}>
         <option value="">Choose an allocation</option>
         {allocations.map(row => <option key={row.id} value={row.id}>
@@ -138,7 +175,7 @@ export function SiteUpdates({ workflow, busy, mutate }) {
       </ActionForm>}
     </div> : <div className="next-step">
       <strong>No allocation yet</strong>
-      <p>Awaiting a worker allocation from a project manager.</p>
+      <p>A project manager must allocate a worker before hours can be recorded. {progressCanBeSubmitted && 'You can still submit activity progress above.'}</p>
     </div>)}
   </section>
 }
