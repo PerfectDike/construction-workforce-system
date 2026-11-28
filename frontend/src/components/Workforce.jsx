@@ -16,6 +16,8 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
 
   const { task, workers, allocations, baselines, allocationHistory = [] } = workflow
   const selectedOption = options?.workers.find(row => row.workerId === newWorkerId)
+  const eligibleOptions = options?.workers.filter(row => row.eligible) || []
+  const ineligibleOptions = options?.workers.filter(row => !row.eligible) || []
   const exceedsCapacity = selectedOption?.remainingHours != null && Number(newHours) > selectedOption.remainingHours
 
   const optionMessages = {
@@ -44,17 +46,6 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
       .finally(() => { if (!controller.signal.aborted) setOptionsLoading(false) })
     return () => controller.abort()
   }, [newWorkDate, task.id, task.sharedId, workflow.permissions.allocate, token, optionsRetry])
-
-  const selectSlot = (dateStr, workerId) => {
-    if (dateStr !== newWorkDate) {
-      setNewWorkDate(dateStr)
-      setOptions(null)
-      setOptionsError('')
-    }
-    setNewWorkerId(workerId)
-    setAvailWorkerId(workerId)
-    setAvailDate(dateStr)
-  }
 
   return <section>
     <h3>Worker allocations ({allocations.length})</h3>
@@ -116,32 +107,20 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
     {workflow.permissions.allocate && baselines.length > 0 && workers.length > 0 && <div className="allocation-form">
       <h4>New allocation</h4>
       <p><strong>Required skills:</strong> {task.skillNames?.join(', ') || 'None'} · <strong>Approved window:</strong> {day(baselines[0].taskSnapshot?.startDate) || 'Not included'} to {day(baselines[0].taskSnapshot?.finishDate) || 'Not included'}.</p>
-      <div className="worker-dates">
-        <strong>Worker skills and declared availability dates</strong>
-        <p className="explanation">Click a declared date below to load eligibility and remaining cross-project hours.</p>
-        <ul>{workers.map(worker => <li key={worker.sharedId} className="worker-date-row">
-          <div className="worker-meta">
-            <strong>{worker.label} ({worker.sharedId})</strong> · {worker.skills?.join(', ') || 'No skills'} · Cap {worker.dailyCapacityHours ?? 8}h/day
-          </div>
-          <div className="worker-pills">
-            {worker.availability?.length ? worker.availability.map(slot => {
-              const d = day(slot.workDate)
-              const active = newWorkDate === d && newWorkerId === worker.sharedId
-              return <button key={d} type="button" className={`date-pill${active ? ' is-selected' : ''}`} aria-pressed={active} onClick={() => selectSlot(d, worker.sharedId)}>
-                <Icon name="calendar" />{d} ({slot.availableHours}h)
-              </button>
-            }) : <span className="explanation">No dates declared yet</span>}
-          </div>
-        </li>)}</ul>
-      </div>
+      <ol className="allocation-steps">
+        <li>Choose a date inside the approved schedule.</li>
+        <li>Select a worker who has the required skills and available hours.</li>
+        <li>Enter hours within that worker's remaining capacity.</li>
+      </ol>
 
-      <ActionForm button="Allocate worker" icon="userPlus" busy={busy} submitDisabled={!selectedOption?.eligible || exceedsCapacity}
-        onSave={async values => {
+      <ActionForm button="Allocate worker" icon="userPlus" busy={busy}
+        submitDisabled={!selectedOption?.eligible || exceedsCapacity || !Number(newHours) || Number(newHours) <= 0}
+        onSave={async () => {
           await mutate('/allocations', 'POST', {
-            workerId: values.get('workerId'),
+            workerId: newWorkerId,
             taskId: task.sharedId ?? task.id,
-            workDate: values.get('workDate'),
-            hours: Number(values.get('hours'))
+            workDate: newWorkDate,
+            hours: Number(newHours)
           })
           setNewWorkerId('')
           setNewWorkDate('')
@@ -156,6 +135,8 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
             const nextDate = event.target.value
             if (nextDate !== newWorkDate) {
               setNewWorkDate(nextDate)
+              setNewWorkerId('')
+              setNewHours('')
               setOptions(null)
               setOptionsError('')
             }
@@ -167,38 +148,39 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
           </div>
           {optionsLoading && !optionsError && <SkeletonLines count={2} label="Checking worker availability" />}
           {optionsError && <StatusBanner kind="error" message={optionsError} actionLabel="Retry" onAction={() => setOptionsRetry(n => n + 1)} />}
-          {options && !optionsLoading && <div className="report-table-wrap"><table className="stack-mobile">
-            <thead><tr><th scope="col">Worker</th><th scope="col">Available</th><th scope="col">Allocated</th><th scope="col">Remaining</th><th scope="col">Status</th><th scope="col">Select</th></tr></thead>
-            <tbody>{options.workers.map(row => {
+          {options && !optionsLoading && eligibleOptions.length > 0 && <div className="report-table-wrap"><table className="stack-mobile">
+            <thead><tr><th scope="col">Eligible worker</th><th scope="col">Available</th><th scope="col">Already allocated</th><th scope="col">Remaining</th><th scope="col">Select</th></tr></thead>
+            <tbody>{eligibleOptions.map(row => {
               const isSelected = newWorkerId === row.workerId
               return <tr key={row.workerId} className={isSelected ? 'row-selected' : undefined}>
                 <th scope="row">{row.label} ({row.workerId})</th>
                 <td data-label="Available" className="nowrap">{row.availableHours == null ? 'Not declared' : `${row.availableHours} h`}</td>
                 <td data-label="Allocated" className="nowrap">{row.committedHours} h</td>
                 <td data-label="Remaining" className="nowrap">{row.remainingHours == null ? '0 h' : `${row.remainingHours} h`}</td>
-                <td data-label="Status">
-                  {row.eligible
-                    ? <StatusBadge tone="ok">Eligible</StatusBadge>
-                    : <StatusBadge tone="warn">{row.flags.map(flag => optionMessages[flag] || flag).join('; ')}</StatusBadge>}
-                </td>
                 <td data-label="Select">
-                  <button type="button" disabled={!row.eligible} aria-pressed={isSelected} onClick={() => setNewWorkerId(row.workerId)}>
+                  <button type="button" aria-pressed={isSelected} onClick={() => setNewWorkerId(row.workerId)}>
                     {isSelected && <Icon name="check" />}{isSelected ? 'Selected' : 'Choose'}
                   </button>
                 </td>
               </tr>
             })}</tbody>
           </table></div>}
-          {selectedOption && exceedsCapacity && <StatusBanner kind="error" message={`Requested hours (${newHours} h) exceed ${selectedOption.label}'s ${selectedOption.remainingHours} h remaining on ${newWorkDate}.`} />}
+          {options && !optionsLoading && !eligibleOptions.length && <StatusBanner kind="info" message="No worker is eligible on this date. Choose another date or update worker availability." />}
+          {ineligibleOptions.length > 0 && <details className="eligibility-exclusions">
+            <summary>Why {ineligibleOptions.length} other worker{ineligibleOptions.length === 1 ? '' : 's'} cannot be selected</summary>
+            <ul>{ineligibleOptions.map(row => <li key={row.workerId}><strong>{row.label} ({row.workerId}):</strong> {row.flags.map(flag => optionMessages[flag] || flag).join('; ')}</li>)}</ul>
+          </details>}
         </div>}
-        <label>Worker<select name="workerId" value={newWorkerId} onChange={event => setNewWorkerId(event.target.value)} required>
-          <option value="">Choose a worker</option>
-          {workers.map(worker => <option key={worker.sharedId} value={worker.sharedId}>{worker.label} ({worker.sharedId})</option>)}
-        </select></label>
-        <label>Allocation hours<input name="hours" type="number" min="0.01" step="0.01" value={newHours}
-          onChange={event => setNewHours(event.target.value)} required /></label>
+        {selectedOption && <label>Allocation hours<input name="hours" type="number" min="0.01" step="0.01" value={newHours}
+          aria-invalid={exceedsCapacity || undefined} aria-describedby="allocation-hours-guidance"
+          onChange={event => setNewHours(event.target.value)} required />
+          <span id="allocation-hours-guidance" className={exceedsCapacity ? 'field-error' : 'field-hint'}>
+            {exceedsCapacity
+              ? `Enter no more than ${selectedOption.remainingHours} hours. ${newHours} hours exceeds the remaining capacity.`
+              : `${selectedOption.label} has ${selectedOption.remainingHours} hours remaining on ${newWorkDate}.`}
+          </span>
+        </label>}
       </ActionForm>
-      {(!selectedOption?.eligible || exceedsCapacity) && <p className="explanation">Select an eligible worker, approved date, and hours within remaining capacity.</p>}
       <p className="explanation">Cross-project capacity is re-checked on save.</p>
     </div>}
 

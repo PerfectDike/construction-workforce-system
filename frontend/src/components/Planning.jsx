@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { call, day, formatRoleLabel, planChangeSummary, validateNewTask, validateWorkingPlan } from '../api.js'
+import { baselineScheduleChanges, call, day, formatRoleLabel, planChangeSummary, validateNewTask, validateWorkingPlan } from '../api.js'
 import { ActionForm, ExpandableText, FieldError, Icon, SkeletonLines, Spinner, StatusBadge, StatusBanner } from './UiPrimitives.jsx'
 
 export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
@@ -225,10 +225,14 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
       ])
       const latest = versions.baselines[0]
       setBaselines(versions.baselines)
-      if (latest && !reason.trim()) { setReviewError('Give a reason for the revised baseline.'); return }
       const active = schedule.tasks.filter(row => row.status === 'WORKING')
       if (!active.length) { setReviewError('A schedule baseline needs at least one working activity.'); return }
-      setPreview({ tasks: active, versionNo: (latest?.versionNo || 0) + 1, reason: reason.trim() })
+      const comparison = baselineScheduleChanges(active, latest)
+      setPreview({
+        tasks: active, versionNo: (latest?.versionNo || 0) + 1,
+        previousVersion: latest?.versionNo, reason: reason.trim(),
+        hasChanges: comparison.hasChanges, changes: comparison.items
+      })
     } catch (error) {
       setReviewError(error.message)
     } finally {
@@ -243,14 +247,25 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
     {!loaded ? <SkeletonLines count={2} label="Loading schedule baseline status" />
       : <p>{baselines.length ? `Latest approved baseline: version ${baselines[0].versionNo} (${day(baselines[0].approvedAt)}).` : 'This project has no approved baseline yet.'}</p>}
     <label>Approval reason <span className="field-hint">{baselines.length ? '(required)' : '(optional)'}</span><input value={reason}
-      onChange={event => { setReason(event.target.value); setPreview(null); setReviewError('') }} /></label>
+      onChange={event => {
+        const nextReason = event.target.value
+        setReason(nextReason)
+        setPreview(current => current ? { ...current, reason: nextReason.trim() } : current)
+        setReviewError('')
+      }} /></label>
     <button type="button" disabled={reviewBusy || !loaded} aria-busy={reviewBusy} onClick={reviewBaseline}>
       {reviewBusy ? <Spinner /> : <Icon name="list" />}{reviewBusy ? 'Loading preview...' : 'Preview baseline'}
     </button>
     {reviewError && <StatusBanner kind="error" message={reviewError} actionLabel="Retry" onAction={() => setReloadTick(n => n + 1)} onDismiss={() => setReviewError('')} />}
     {preview && <div className="baseline-preview" aria-label="Baseline review">
       <h3>Review project baseline version {preview.versionNo}</h3>
-      <p>{preview.tasks.length} working activities will be saved. {preview.reason ? `Reason: ${preview.reason}` : 'Initial baseline approval.'}</p>
+      <p>{preview.tasks.length} working activities will be saved. {preview.reason
+        ? `Reason: ${preview.reason}`
+        : preview.previousVersion ? 'Add a reason before approving this revision.' : 'Initial baseline approval.'}</p>
+      {preview.previousVersion && (preview.hasChanges ? <div className="change-summary">
+        <strong>Changes from baseline version {preview.previousVersion}</strong>
+        <ul>{preview.changes.map(item => <li key={item}>{item}</li>)}</ul>
+      </div> : <StatusBanner kind="info" message={`The working schedule is identical to baseline version ${preview.previousVersion}. There is no new baseline to approve.`} />)}
       <p className="scroll-hint">Swipe across the table to inspect every column.</p>
       <div className="report-table-wrap"><table>
         <thead><tr><th scope="col" className="sticky-col">Activity</th><th scope="col">Start</th><th scope="col">Finish</th><th scope="col">Predecessors</th></tr></thead>
@@ -262,9 +277,10 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
         </tr>)}</tbody>
       </table></div>
       <p>The schedule is validated again when you approve it.</p>
-      <ActionForm button="Approve baseline" icon="check" onSave={async () => {
+      {preview.hasChanges && <ActionForm button="Approve baseline" icon="check" onSave={async () => {
+        if (preview.previousVersion && !reason.trim()) throw new Error('Enter a reason for this revised baseline before approval.')
         const saved = await call(`/projects/${encodeURIComponent(projectId)}/baselines`, {
-          token, method: 'POST', data: { reason: preview.reason || undefined }
+          token, method: 'POST', data: { reason: reason.trim() || undefined }
         })
         setPreview(null)
         setReason('')
@@ -272,7 +288,7 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
         setApproved(saved)
         onApproved()
         return `Project baseline version ${saved.versionNo} approved.`
-      }} />
+      }} />}
     </div>}
     {approved && <div className="approval-result" role="status">
       <strong>Version {approved.versionNo} approved</strong>

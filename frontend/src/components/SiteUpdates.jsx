@@ -76,10 +76,10 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
 export function SiteUpdates({ workflow, busy, mutate }) {
   const [allocationId, setAllocationId] = useState('')
   const [progressDate, setProgressDate] = useState('')
-  const { task, allocations, baselines, permissions, updates } = workflow
+  const { task, allocations = [], baselines = [], permissions = {}, updates = [] } = workflow
   if (!permissions.submitHours && !permissions.approveHours) return null
 
-  const progressCanBeSubmitted = Boolean(baselines[0]?.tasks.length)
+  const progressCanBeSubmitted = Boolean(baselines[0]?.taskSnapshot)
   const selected = allocations.find(row => String(row.id) === allocationId)
   const current = updates.filter(row => row.allocationId === selected?.id && row.status === 'APPROVED')
   const submitted = updates.filter(row => row.status === 'SUBMITTED')

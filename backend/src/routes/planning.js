@@ -27,7 +27,11 @@ router.get('/projects/:projectId/baselines', async (req, res, next) => {
     await requireProject(req.actor, project.id)
     const baselines = await prisma.baseline.findMany({
       where: { projectId: project.id },
-      select: { id: true, versionNo: true, approvedAt: true, reason: true },
+      select: {
+        id: true, versionNo: true, approvedAt: true, reason: true,
+        tasks: { select: { taskId: true, taskCode: true, title: true, startDate: true, finishDate: true, isMilestone: true } },
+        dependencies: { select: { predecessorId: true, successorId: true } }
+      },
       orderBy: { versionNo: 'desc' }
     })
     res.json({ baselines })
@@ -336,9 +340,32 @@ router.post('/projects/:projectId/baselines', async (req, res, next) => {
         const a = map.get(edge.predecessorId), b = map.get(edge.successorId)
         if (!a || !b || b.startDate.valueOf() < a.finishDate.valueOf() + (a.isMilestone ? 0 : 86400000)) throw bad('Invalid task dependency or date conflict')
       }
-      const latest = await tx.baseline.findFirst({ where: { projectId }, orderBy: { versionNo: 'desc' } })
+      const latest = await tx.baseline.findFirst({
+        where: { projectId }, orderBy: { versionNo: 'desc' },
+        include: { tasks: true, dependencies: true }
+      })
       const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
       if (latest && !reason) throw bad('Give a reason for the revised baseline')
+      if (latest) {
+        const currentTasks = tasks.map(task => ({
+          taskId: task.id, taskCode: task.taskCode, title: task.title,
+          startDate: task.startDate.toISOString(), finishDate: task.finishDate.toISOString(),
+          isMilestone: task.isMilestone
+        }))
+        const previousTasks = latest.tasks.map(task => ({
+          taskId: task.taskId, taskCode: task.taskCode, title: task.title,
+          startDate: task.startDate.toISOString(), finishDate: task.finishDate.toISOString(),
+          isMilestone: task.isMilestone
+        })).sort((a, b) => a.taskId - b.taskId)
+        const currentDependencies = dependencies.map(edge => `${edge.predecessorId}>${edge.successorId}`).sort()
+        const previousDependencies = latest.dependencies.map(edge => `${edge.predecessorId}>${edge.successorId}`).sort()
+        if (JSON.stringify(currentTasks) === JSON.stringify(previousTasks) &&
+            JSON.stringify(currentDependencies) === JSON.stringify(previousDependencies)) {
+          throw Object.assign(new Error(`The working schedule has not changed since baseline version ${latest.versionNo}`), {
+            status: 409, code: 'BASELINE_UNCHANGED'
+          })
+        }
+      }
       const created = await tx.baseline.create({ data: { projectId, versionNo: (latest?.versionNo ?? 0) + 1, previousBaselineId: latest?.id, approvedById: Number(req.actor.sub), reason: reason || null } })
       await tx.baselineTask.createMany({ data: tasks.map(task => ({ baselineId: created.id, taskId: task.id, taskCode: task.taskCode, title: task.title, startDate: task.startDate, finishDate: task.finishDate, isMilestone: task.isMilestone })) })
       if (dependencies.length) await tx.baselineDependency.createMany({ data: dependencies.map(edge => ({ baselineId: created.id, predecessorId: edge.predecessorId, successorId: edge.successorId })) })

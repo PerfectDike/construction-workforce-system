@@ -59,7 +59,7 @@ export function TaskReport({ workflow, token, baselineId }) {
         <h4>Current approved site updates</h4>
         {report.sources.updates.length ? <ul>{report.sources.updates.map(row =>
           <li key={row.id}>
-            Update #{row.id} · Allocation #{row.allocationId} · {day(row.workDate)} · {row.recordedHours ?? 'No'} recorded hours
+            Update #{row.id} · {row.allocationId ? `Allocation #${row.allocationId}` : 'Progress only'} · {day(row.workDate)} · {row.recordedHours == null ? 'No hours reported' : `${row.recordedHours} recorded hours`}
             {row.progressPercent != null && ` · ${row.progressPercent}%`}
             {row.actualFinishDate && ` · Actual finish ${day(row.actualFinishDate)}`}
           </li>
@@ -69,7 +69,7 @@ export function TaskReport({ workflow, token, baselineId }) {
   </section>
 }
 
-export function ProjectReports({ session, projectId, openTask, openPlanning, canManage, mode, baselineId, setBaselineId }) {
+export function ProjectReports({ session, projectId, projectRole, openTask, openPlanning, openWorkforce, openSite, openReports, canManage, mode, baselineId, setBaselineId }) {
   const [baselines, setBaselines] = useState([])
   const [baselinesLoaded, setBaselinesLoaded] = useState(false)
   const [baselineRetry, setBaselineRetry] = useState(0)
@@ -189,21 +189,44 @@ export function ProjectReports({ session, projectId, openTask, openPlanning, can
     {report && <div className={`report-body${loading ? ' is-refreshing' : ''}`}>
       <h3>{report.project.name} · baseline version {report.baseline.versionNo}</h3>
       <p>Report date {report.reportDate}. Hours period {report.from} to {report.to}.</p>
+      {mode === 'overview' && <div className="next-step">
+        {canManage && pendingUpdates.length > 0 ? <>
+          <strong>Next: review site updates</strong>
+          <p>{pendingUpdates.length} update{pendingUpdates.length === 1 ? '' : 's'} await a manager's decision. Approved updates appear in reports.</p>
+          <button type="button" onClick={openSite}><Icon name="arrowRight" />Review updates</button>
+        </> : canManage && report.totals.plannedHours === 0 ? <>
+          <strong>Next: allocate workers</strong>
+          <p>The schedule is approved. Open an activity and assign an available worker within its approved dates.</p>
+          <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Open workforce</button>
+        </> : canManage && report.tasks.every(row => row.status === 'not_reported') ? <>
+          <strong>Next: wait for a site update</strong>
+          <p>Workers are allocated. A Site Officer now records progress or allocation-linked hours. Submitted updates will appear here for your decision.</p>
+          <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Review allocations</button>
+        </> : projectRole === 'SITE_OFFICER' ? <>
+          <strong>Next: report site work</strong>
+          <p>Submit activity progress, or record hours against an approved worker allocation. A manager reviews each update.</p>
+          <button type="button" onClick={openSite}><Icon name="arrowRight" />Open site updates</button>
+        </> : <>
+          <strong>Review the approved records</strong>
+          <p>Open the report to compare the schedule with allocations and approved site updates. Each figure links to its source records.</p>
+          <button type="button" onClick={openReports}><Icon name="arrowRight" />Open reports</button>
+        </>}
+      </div>}
       {mode === 'reports' && csvNotice && <StatusBanner kind="success" message={csvNotice} onDismiss={() => setCsvNotice('')} />}
       <div className="metric-grid">
         <div className="metric"><span>Activities</span><strong>{report.totals.taskCount}</strong></div>
-        <div className="metric"><span>Reported finished</span><strong>{report.totals.finished ?? report.tasks.filter(row => row.status === 'finished').length}</strong></div>
-        <div className="metric metric-attention"><span>No progress report</span><strong>{report.tasks.filter(row => row.status === 'not_reported').length}</strong></div>
-        <div className="metric"><span>Reported unfinished</span><strong>{report.totals.unfinished}</strong></div>
-        <div className="metric"><span>Reported overdue</span><strong>{report.totals.overdue}</strong></div>
+        <div className="metric"><span>Finished</span><strong>{report.totals.finished ?? report.tasks.filter(row => row.status === 'finished').length}</strong></div>
+        <div className="metric metric-attention"><span>No progress</span><strong>{report.tasks.filter(row => row.status === 'not_reported').length}</strong></div>
+        <div className="metric"><span>In progress</span><strong>{report.totals.unfinished}</strong></div>
+        <div className="metric"><span>Overdue</span><strong>{report.totals.overdue}</strong></div>
         <div className="metric"><span>Planned hours</span><strong>{report.totals.plannedHours}</strong></div>
-        <div className="metric"><span>Approved recorded hours</span><strong>{report.totals.recordedHours ?? 'Not reported'}</strong></div>
+        <div className="metric"><span>Recorded hours</span><strong>{report.totals.recordedHours ?? 'Not reported'}</strong></div>
       </div>
-      <p className="explanation">Figures reflect approved records as of the report date; unsubmitted activities appear under &ldquo;No progress report.&rdquo;</p>
+      <p className="explanation">Figures use approved records as of the report date. Activities without an approved progress update appear under &ldquo;No progress.&rdquo;</p>
 
       {mode === 'overview' && <div className="overview-list"><h3>Needs attention</h3>
         <ul>{report.tasks.filter(row => row.overdue || row.status === 'not_reported').map(row => <li key={row.taskId}>
-          <button type="button" className="text-button" onClick={() => openTask(row.taskId)}>{row.taskId} · {row.title}</button>
+          <button type="button" className="text-button overview-task-link" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>{row.taskId} · {row.title}</button>
           <span><StatusBadge tone={row.overdue ? 'danger' : 'muted'}>{row.overdue ? 'Overdue' : 'Not reported'}</StatusBadge>
             {row.progressPercent != null && ` · ${row.progressPercent}%`}</span>
         </li>)}</ul>
@@ -213,7 +236,7 @@ export function ProjectReports({ session, projectId, openTask, openPlanning, can
       {mode === 'overview' && canManage && <div className="overview-list"><h3>Pending approvals</h3>
         {pendingError && <StatusBanner kind="error" message={`Could not load pending approvals: ${pendingError}`} actionLabel="Retry" onAction={() => setPendingRetry(n => n + 1)} />}
         {!pendingError && (pendingUpdates.length ? <ul>{pendingUpdates.map(row => <li key={row.id}>
-          <button type="button" className="text-button" onClick={() => openTask(row.taskId, 'site')}>{row.taskId} · {row.title}</button>
+          <button type="button" className="text-button overview-task-link" onClick={event => openTask(row.taskId, 'site', event.currentTarget)}>{row.taskId} · {row.title}</button>
           <span>Update #{row.id} · {day(row.workDate)}{row.progressPercent != null ? ` · ${row.progressPercent}%` : ''} · {row.author}</span>
         </li>)}</ul> : <p>No site updates are awaiting a decision.</p>)}
       </div>}
@@ -237,14 +260,35 @@ export function ProjectReports({ session, projectId, openTask, openPlanning, can
           not_reported: 'All activities have a progress report.',
           all: 'No activities in this project yet.'
         })[statusFilter]}</p> : <>
-          <p className="scroll-hint">Swipe across the table to inspect all baseline, hours, and evidence columns.</p>
-          <div className="report-table-wrap"><table>
+          <div className="mobile-report-list" aria-label="Project activities">
+            {pager.visible.map(row => {
+              const badge = statusPresentation(row)
+              return <article className="mobile-report-card" key={`mobile-${row.taskId}`}>
+                <div className="mobile-report-card-head">
+                  <div><p className="eyebrow">{row.taskId}</p><h3>{row.title}</h3></div>
+                  <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>
+                </div>
+                <dl className="mobile-report-facts">
+                  <div><dt>Progress</dt><dd>{row.progressPercent == null ? 'Not reported' : `${row.progressPercent}%`}</dd></div>
+                  <div><dt>Baseline finish</dt><dd>{day(row.baselineFinish) || 'New'}</dd></div>
+                  <div><dt>Actual finish</dt><dd>{day(row.actualFinish) || 'Not reported'}</dd></div>
+                  <div><dt>Variance</dt><dd>{row.finishVarianceDays == null ? 'Not available' : `${row.finishVarianceDays > 0 ? '+' : ''}${row.finishVarianceDays} d`}</dd></div>
+                  <div><dt>Planned</dt><dd>{row.plannedHours} h</dd></div>
+                  <div><dt>Recorded</dt><dd>{row.recordedHours == null ? 'Not reported' : `${row.recordedHours} h`}</dd></div>
+                </dl>
+                <button type="button" className="mobile-report-open" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>
+                  View activity<Icon name="arrowRight" />
+                </button>
+              </article>
+            })}
+          </div>
+          <div className="report-table-wrap desktop-report-table-wrap"><table className="project-report-table">
             <thead><tr><th scope="col" className="sticky-col">Activity</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Baseline finish</th><th scope="col">Actual finish</th><th scope="col">Variance</th><th scope="col">Planned</th><th scope="col">Recorded</th><th scope="col">Evidence</th></tr></thead>
             <tbody>{pager.visible.map(row => {
               const badge = statusPresentation(row)
               return <tr key={row.taskId}>
                 <th scope="row" className="sticky-col">
-                  <button type="button" className="text-button" onClick={() => openTask(row.taskId)}>{row.taskId}</button>
+                  <button type="button" className="text-button" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>{row.taskId}</button>
                   {' · '}
                   <ExpandableText text={row.title} limit={40} />
                 </th>
@@ -263,7 +307,7 @@ export function ProjectReports({ session, projectId, openTask, openPlanning, can
                 <td><details><summary>Sources</summary>
                   <p>{row.sources.baselineId ? `Baseline v${report.baseline.versionNo} (ID ${row.sources.baselineId})` : 'Not in selected baseline'}; activity {row.taskId}</p>
                   <ul>{row.sources.allocations.map(source => <li key={`a${source.id}`}>Allocation #{source.id} · {day(source.workDate)} · {source.allocatedHours} h</li>)}
-                    {row.sources.updates.map(source => <li key={`u${source.id}`}>Update #{source.id} · alloc #{source.allocationId} · {day(source.workDate)} · {source.recordedHours == null ? 'No hours' : `${source.recordedHours} h`}{source.progressPercent != null ? ` · ${source.progressPercent}%` : ''}</li>)}</ul>
+                    {row.sources.updates.map(source => <li key={`u${source.id}`}>Update #{source.id} · {source.allocationId ? `allocation #${source.allocationId}` : 'progress only'} · {day(source.workDate)} · {source.recordedHours == null ? 'No hours' : `${source.recordedHours} h`}{source.progressPercent != null ? ` · ${source.progressPercent}%` : ''}</li>)}</ul>
                 </details></td>
               </tr>
             })}</tbody>

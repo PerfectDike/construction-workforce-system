@@ -45,6 +45,13 @@ test('save and reopen T102, reject an invalid predecessor, and preserve an appro
   expect(comparison).toMatchObject({ versionNo: 1, predecessorIds: ['T101'], taskSnapshot: { title: 'Install drainage' } })
   expect(baseline.body.tasks.find(row => row.taskId === task.id).finishDate.slice(0, 10)).toBe('2026-11-06')
   expect(baseline.body.dependencies).toEqual(expect.arrayContaining([expect.objectContaining({ successorId: task.id, predecessorId: task.predecessors[0].predecessor.id })]))
+  const baselineList = await request(app).get('/api/projects/P001/baselines').set('Authorization', auth(manager))
+  expect(baselineList.body.baselines[0].tasks).toEqual(expect.arrayContaining([expect.objectContaining({ taskId: task.id, taskCode: 'T102' })]))
+  expect(baselineList.body.baselines[0].dependencies).toEqual(expect.arrayContaining([expect.objectContaining({ successorId: task.id })]))
+  const duplicate = await request(app).post('/api/projects/P001/baselines').set('Authorization', auth(manager)).send({ reason: 'No schedule change' })
+  expect(duplicate.status).toBe(409)
+  expect(duplicate.body.error.code).toBe('BASELINE_UNCHANGED')
+  expect(await prisma.baseline.count({ where: { projectId: task.projectId } })).toBe(1)
   await expect(prisma.baselineTask.update({ where: { baselineId_taskId: { baselineId: baseline.body.id, taskId: task.id } }, data: { title: 'Changed' } })).rejects.toThrow()
   await expect(prisma.baseline.delete({ where: { id: baseline.body.id } })).rejects.toThrow()
 

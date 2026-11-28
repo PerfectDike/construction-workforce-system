@@ -134,6 +134,39 @@ export function planChangeSummary(beforeText, afterText) {
   }
 }
 
+export function baselineScheduleChanges(workingTasks = [], baseline) {
+  const active = workingTasks.filter(task => task.status === 'WORKING')
+  if (!baseline) return {
+    hasChanges: active.length > 0,
+    items: active.length ? [`Initial baseline with ${active.length} working ${active.length === 1 ? 'activity' : 'activities'}.`] : []
+  }
+
+  const previous = baseline.tasks || []
+  const currentById = new Map(active.map(task => [Number(task.id), task]))
+  const previousById = new Map(previous.map(task => [Number(task.taskId), task]))
+  const items = []
+  for (const task of active) {
+    const code = task.sharedId || task.taskCode
+    const before = previousById.get(Number(task.id))
+    if (!before) { items.push(`${code} will be added.`); continue }
+    const changed = []
+    if (task.title !== before.title) changed.push('title')
+    if (day(task.startDate) !== day(before.startDate)) changed.push('start date')
+    if (day(task.finishDate) !== day(before.finishDate)) changed.push('finish date')
+    if (Boolean(task.isMilestone) !== Boolean(before.isMilestone)) changed.push('milestone status')
+    if (changed.length) items.push(`${code}: ${changed.join(', ')} changed.`)
+  }
+  for (const task of previous) {
+    if (!currentById.has(Number(task.taskId))) items.push(`${task.taskCode} will be removed from the baseline.`)
+  }
+
+  const taskRef = new Map([...active.map(task => [Number(task.id), task.sharedId || task.taskCode]), ...previous.map(task => [Number(task.taskId), task.taskCode])])
+  const currentDependencies = active.flatMap(task => (task.predecessorIds || []).map(predecessor => `${predecessor}>${task.sharedId || task.taskCode}`)).sort()
+  const previousDependencies = (baseline.dependencies || []).map(edge => `${taskRef.get(Number(edge.predecessorId)) || edge.predecessorId}>${taskRef.get(Number(edge.successorId)) || edge.successorId}`).sort()
+  if (JSON.stringify(currentDependencies) !== JSON.stringify(previousDependencies)) items.push('Activity dependency links changed.')
+  return { hasChanges: items.length > 0, items }
+}
+
 export function safeCsvCell(value) {
   const raw = value == null ? '' : String(value)
   const protectedText = /^[=+@\-\t\r]/.test(raw) ? `'${raw}` : raw

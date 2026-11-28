@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  baselineScheduleChanges,
   buildProjectCsv,
   day,
   formatHashState,
@@ -70,6 +71,22 @@ test('planChangeSummary reports required skills and field changes accurately', (
   const afterSkills = JSON.stringify({ title: 'A', startDate: '2026-11-01', finishDate: '2026-11-02', isMilestone: false, predecessorIds: [1], skillIds: [1, 2] })
   assert.equal(planChangeSummary(before, afterSkills), 'Changed required skills')
   assert.equal(planChangeSummary(before, before), 'Saved without field changes')
+})
+
+test('baselineScheduleChanges distinguishes unchanged and revised working schedules', () => {
+  const working = [{ id: 2, sharedId: 'T102', taskCode: 'T102', title: 'Install drainage', status: 'WORKING', startDate: '2026-11-04', finishDate: '2026-11-06', isMilestone: false, predecessorIds: ['T101'] }]
+  const baseline = {
+    versionNo: 1,
+    tasks: [{ taskId: 2, taskCode: 'T102', title: 'Install drainage', startDate: '2026-11-04T00:00:00.000Z', finishDate: '2026-11-06T00:00:00.000Z', isMilestone: false }],
+    dependencies: [{ predecessorId: 1, successorId: 2 }]
+  }
+  const withPredecessor = [{ id: 1, sharedId: 'T101', taskCode: 'T101', title: 'Excavate', status: 'WORKING', startDate: '2026-11-01', finishDate: '2026-11-03', isMilestone: false, predecessorIds: [] }, ...working]
+  baseline.tasks.unshift({ taskId: 1, taskCode: 'T101', title: 'Excavate', startDate: '2026-11-01T00:00:00.000Z', finishDate: '2026-11-03T00:00:00.000Z', isMilestone: false })
+  assert.deepEqual(baselineScheduleChanges(withPredecessor, baseline), { hasChanges: false, items: [] })
+  const revised = withPredecessor.map(task => task.id === 2 ? { ...task, finishDate: '2026-11-07' } : task)
+  const comparison = baselineScheduleChanges(revised, baseline)
+  assert.equal(comparison.hasChanges, true)
+  assert.match(comparison.items.join(' '), /T102: finish date changed/)
 })
 
 test('safeCsvCell protects spreadsheet formulas and buildProjectCsv includes Progress %', () => {

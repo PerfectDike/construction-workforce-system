@@ -115,5 +115,31 @@ dbSuite('site-update approval with the connected allocation', () => {
     expect(blockedCancel.status).toBe(409)
     expect(blockedCancel.body.error.code).toBe('ALLOCATION_HAS_UPDATES')
   })
+
+  test('approves and corrects progress without inventing worker hours', async () => {
+    const input = { taskId: 'T105', workDate: '2026-11-05', progressPercent: 40 }
+    expect((await api('post', '/api/site-updates', officer).send({ taskId: 'T105', workDate: input.workDate })).status).toBe(422)
+    expect((await api('post', '/api/site-updates', officer).send({ ...input, recordedHours: 2 })).status).toBe(422)
+    expect((await api('post', '/api/site-updates', viewer).send(input)).status).toBe(403)
+    const first = await api('post', '/api/site-updates', officer).send(input)
+    expect(first.status).toBe(201)
+    expect(first.body).toMatchObject({ allocationId: null, recordedHours: null, progressPercent: 40, status: 'SUBMITTED' })
+    expect((await api('post', `/api/site-updates/${first.body.id}/approve`, officer).send({})).status).toBe(403)
+    expect((await api('post', `/api/site-updates/${first.body.id}/approve`, manager).send({})).status).toBe(200)
+
+    const report = () => api('get', '/api/reports/projects/P001?asOf=2026-11-12&from=2026-11-01&to=2026-11-12', viewer)
+    const row = (await report()).body.tasks.find(item => item.taskId === 'T105')
+    expect(row).toMatchObject({ status: 'unfinished', progressPercent: 40, recordedHours: null, hoursStatus: 'not_reported' })
+    expect(row.sources.updates.map(item => item.id)).toContain(first.body.id)
+
+    const correction = await api('post', '/api/site-updates', officer).send({ ...input, progressPercent: 60, supersedesId: first.body.id })
+    expect(correction.status).toBe(201)
+    expect((await report()).body.tasks.find(item => item.taskId === 'T105').progressPercent).toBe(40)
+    expect((await api('post', `/api/site-updates/${correction.body.id}/approve`, manager).send({})).status).toBe(200)
+    const changed = (await report()).body.tasks.find(item => item.taskId === 'T105')
+    expect(changed).toMatchObject({ progressPercent: 60, recordedHours: null, hoursStatus: 'not_reported' })
+    expect(changed.sources.updates.map(item => item.id)).toContain(correction.body.id)
+    expect((await prisma.siteUpdate.findUnique({ where: { id: first.body.id } })).status).toBe('SUPERSEDED')
+  })
 })
 

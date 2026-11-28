@@ -11,17 +11,34 @@ const lookup = value => /^\d+$/.test(value) ? { id: Number(value) } : { sharedId
 
 router.post('/site-updates', async (req, res, next) => {
   try {
-    const { allocationId, recordedHours, workDate, actualFinishDate, note, supersedesId, progressPercent } = req.body
-    if (!Number.isInteger(allocationId) || typeof recordedHours !== 'number' || !Number.isFinite(recordedHours) || recordedHours < 0 || !Number.isInteger(recordedHours * 100) || !/^\d{4}-\d{2}-\d{2}$/.test(workDate || '')) throw fail(422, 'INVALID_UPDATE', 'A valid allocation, work date and non-negative hours are required')
+    const { allocationId, taskId, recordedHours, workDate, actualFinishDate, note, supersedesId, progressPercent } = req.body
+    const hasAllocation = Number.isInteger(allocationId) && allocationId > 0
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate || '')) throw fail(422, 'INVALID_DATE', 'Enter a valid work date')
+    if (hasAllocation && (typeof recordedHours !== 'number' || !Number.isFinite(recordedHours) || recordedHours < 0 || !Number.isInteger(recordedHours * 100))) {
+      throw fail(422, 'INVALID_UPDATE', 'Enter non-negative recorded hours for an approved allocation')
+    }
+    if (!hasAllocation && (allocationId != null || recordedHours != null || !taskId)) {
+      throw fail(422, 'INVALID_UPDATE', 'Choose an allocation for hours or an activity for progress')
+    }
     const day = toDate(workDate)
     if (day.toISOString().slice(0, 10) !== workDate) throw fail(422, 'INVALID_DATE', 'Enter a valid work date')
-    const allocation = await prisma.allocation.findUnique({ where: { id: allocationId }, include: { task: true } })
-    if (!allocation || allocation.status !== 'APPROVED' || allocation.workDate.valueOf() !== day.valueOf()) throw fail(422, 'INVALID_ALLOCATION', 'An approved allocation for this work date is required')
-    await requireProject(req.actor, allocation.task.projectId, ['SITE_OFFICER'])
+    const allocation = hasAllocation ? await prisma.allocation.findUnique({ where: { id: allocationId }, include: { task: true } }) : null
+    if (hasAllocation && (!allocation || allocation.status !== 'APPROVED' || allocation.workDate.valueOf() !== day.valueOf())) {
+      throw fail(422, 'INVALID_ALLOCATION', 'An approved allocation for this work date is required')
+    }
+    const task = allocation?.task || await prisma.task.findUnique({ where: lookup(String(taskId)) })
+    if (!task) throw fail(404, 'NOT_FOUND', 'Activity not found')
+    await requireProject(req.actor, task.projectId, ['SITE_OFFICER'])
+    if (!hasAllocation) {
+      const baseline = await prisma.baseline.findFirst({ where: { projectId: task.projectId }, orderBy: { versionNo: 'desc' }, include: { tasks: { where: { taskId: task.id } } } })
+      if (!baseline?.tasks.length) throw fail(422, 'BASELINE_REQUIRED', 'Approve a schedule containing this activity before reporting progress')
+    }
     let previous = null
     if (supersedesId != null) {
       previous = await prisma.siteUpdate.findUnique({ where: { id: Number(supersedesId) } })
-      if (!previous || !previous.isCurrent || previous.status !== 'APPROVED' || previous.allocationId !== allocationId) throw fail(422, 'INVALID_CORRECTION', 'Correction must reference the current approved entry for this allocation')
+      if (!previous || !previous.isCurrent || previous.status !== 'APPROVED' || previous.taskId !== task.id || previous.allocationId !== (allocation?.id ?? null) || previous.workDate.valueOf() !== day.valueOf()) {
+        throw fail(422, 'INVALID_CORRECTION', 'Correction must reference a current approved entry for this activity and date')
+      }
     }
     let finish = null
     if (actualFinishDate) {
@@ -38,10 +55,15 @@ router.post('/site-updates', async (req, res, next) => {
     } else if (finish) {
       pct = 100
     }
+    if (!hasAllocation && pct === null) throw fail(422, 'INVALID_UPDATE', 'Enter progress or an actual finish date')
     const row = await prisma.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "Allocation" WHERE id = ${allocationId} FOR NO KEY UPDATE`
-      const currentAllocation = await tx.allocation.findUniqueOrThrow({ where: { id: allocationId } })
-      if (currentAllocation.status !== 'APPROVED') throw fail(409, 'INVALID_ALLOCATION', 'Allocation is no longer approved')
+      if (allocation) {
+        await tx.$queryRaw`SELECT id FROM "Allocation" WHERE id = ${allocationId} FOR NO KEY UPDATE`
+        const currentAllocation = await tx.allocation.findUniqueOrThrow({ where: { id: allocationId } })
+        if (currentAllocation.status !== 'APPROVED') throw fail(409, 'INVALID_ALLOCATION', 'Allocation is no longer approved')
+      } else {
+        await tx.$queryRaw`SELECT id FROM "Task" WHERE id = ${task.id} FOR NO KEY UPDATE`
+      }
       if (previous) {
         const currentOriginal = await tx.siteUpdate.findUniqueOrThrow({ where: { id: previous.id } })
         if (currentOriginal.status !== 'APPROVED' || !currentOriginal.isCurrent) {
@@ -52,16 +74,16 @@ router.post('/site-updates', async (req, res, next) => {
       } else {
         const duplicate = await tx.siteUpdate.findFirst({
           where: {
-            allocationId,
+            ...(allocation ? { allocationId } : { taskId: task.id, allocationId: null, workDate: day }),
             OR: [{ status: 'SUBMITTED', supersedesId: null }, { status: 'APPROVED', isCurrent: true }]
           }
         })
-        if (duplicate) throw fail(409, 'DUPLICATE_UPDATE', 'An entry for this allocation is already pending or approved')
+        if (duplicate) throw fail(409, 'DUPLICATE_UPDATE', 'An entry for this activity and date is already pending or approved')
       }
       return tx.siteUpdate.create({ data: {
-        entryKey: previous?.entryKey || randomUUID(), taskId: allocation.taskId,
-        allocationId, authorId: Number(req.actor.sub), workDate: day,
-        recordedHours, progressPercent: pct, actualFinishDate: finish, note, supersedesId: previous?.id, status: 'SUBMITTED'
+        entryKey: previous?.entryKey || randomUUID(), taskId: task.id,
+        allocationId: allocation?.id ?? null, authorId: Number(req.actor.sub), workDate: day,
+        recordedHours: allocation ? recordedHours : null, progressPercent: pct, actualFinishDate: finish, note, supersedesId: previous?.id, status: 'SUBMITTED'
       } })
     })
     res.status(201).json(row)

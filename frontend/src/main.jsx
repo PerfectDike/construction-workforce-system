@@ -1,4 +1,4 @@
-import React, { StrictMode, useEffect, useState } from 'react'
+import React, { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import { call, day, formatHashState, formatRoleLabel, formatStatusLabel, parseHashState } from './api.js'
@@ -54,7 +54,7 @@ function ActivityListSection({ section, canManage, projectTasks, tasksLoading, o
         <p className="explanation">{section === 'workforce'
           ? 'Select an activity to view worker eligibility and manage allocations.'
           : section === 'site'
-            ? (canManage ? 'Select an activity to review or withdraw site updates.' : 'Select an activity with an approved allocation to submit site hours.')
+            ? (canManage ? 'Select an activity to review or withdraw site updates.' : 'Select an activity to submit progress or allocation-linked hours.')
             : 'Select an activity below to edit its working plan.'}</p>
       </div>
       <div className="activity-list-controls">
@@ -93,7 +93,7 @@ function ActivityListSection({ section, canManage, projectTasks, tasksLoading, o
           {(section === 'workforce' || section === 'site') && <td data-label="Allocations" className="nowrap">
             {task.approvedAllocationCount
               ? <StatusBadge tone="ok">{task.approvedAllocationCount} approved</StatusBadge>
-              : <StatusBadge tone="muted">{section === 'site' && !canManage ? 'No allocation' : '0'}</StatusBadge>}
+              : <StatusBadge tone="muted">{section === 'site' && !canManage ? 'No hours allocation' : '0'}</StatusBadge>}
           </td>}
           {section === 'site' && canManage && <td data-label="Pending" className="nowrap">
             {task.pendingUpdateCount ? <StatusBadge tone="warn">{task.pendingUpdateCount} pending</StatusBadge> : '0'}
@@ -103,7 +103,7 @@ function ActivityListSection({ section, canManage, projectTasks, tasksLoading, o
           </td>
           <td data-label="Action">
             <button type="button" onClick={() => onSelectTask(task.sharedId || String(task.id))}>
-              <Icon name="arrowRight" />{section === 'site' && !canManage && task.approvedAllocationCount > 0 ? 'Submit' : 'Open'}
+              <Icon name="arrowRight" />{section === 'site' && !canManage ? 'Open activity' : 'Open'}
             </button>
           </td>
         </tr>)}</tbody>
@@ -140,6 +140,11 @@ export function App() {
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('resetToken') || '')
   const [recoveryMode, setRecoveryMode] = useState(false)
   const [recoveryMessage, setRecoveryMessage] = useState('')
+  const menuButtonRef = useRef(null)
+  const navigationRef = useRef(null)
+  const taskReturnFocusRef = useRef(null)
+  const taskDrawerRef = useRef(null)
+  const taskDrawerCloseRef = useRef(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -165,6 +170,50 @@ export function App() {
     const expireTimer = setTimeout(() => setSession(null), Math.max(0, remaining))
     return () => { clearTimeout(warnTimer); clearTimeout(expireTimer) }
   }, [session])
+
+  const closeMenu = (restoreFocus = false) => {
+    setMenuOpen(false)
+    if (restoreFocus) requestAnimationFrame(() => menuButtonRef.current?.focus())
+  }
+
+  const closeReportTask = () => {
+    setTaskId('')
+    requestAnimationFrame(() => taskReturnFocusRef.current?.focus())
+  }
+
+  const reportTaskOpen = section === 'reports' && Boolean(taskId)
+
+  useEffect(() => {
+    if (!menuOpen && !reportTaskOpen) return
+    document.body.classList.add('overlay-open')
+    const isMobile = window.matchMedia('(max-width: 700px)').matches
+    if (isMobile) {
+      requestAnimationFrame(() => {
+        if (reportTaskOpen) taskDrawerCloseRef.current?.focus()
+        else navigationRef.current?.querySelector('button')?.focus()
+      })
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        if (reportTaskOpen) closeReportTask()
+        else closeMenu(true)
+        return
+      }
+      if (event.key !== 'Tab' || !isMobile) return
+      const container = reportTaskOpen ? taskDrawerRef.current : navigationRef.current
+      const focusable = [...(container?.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary') || [])]
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable.at(-1)
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.classList.remove('overlay-open')
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [menuOpen, reportTaskOpen])
 
   useEffect(() => {
     if (!session) { setProjects([]); setProjectId(''); setProjectsLoading(false); return }
@@ -253,20 +302,22 @@ export function App() {
   const shell = <main className={session ? 'app-shell' : 'auth-shell'}>
     <header className="app-header"><div className="brand"><BrandMark /><h1>CWS</h1></div>
       {session && <>
-        <button className="menu-toggle" type="button" aria-controls="main-navigation" aria-expanded={menuOpen} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} onClick={() => setMenuOpen(open => !open)}>
+        <button ref={menuButtonRef} className="menu-toggle" type="button" aria-controls="main-navigation" aria-expanded={menuOpen} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} onClick={() => setMenuOpen(open => !open)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             {menuOpen ? <><line x1="4" y1="4" x2="16" y2="16" /><line x1="16" y1="4" x2="4" y2="16" /></>
               : <><line x1="3" y1="5" x2="17" y2="5" /><line x1="3" y1="10" x2="17" y2="10" /><line x1="3" y1="15" x2="17" y2="15" /></>}
           </svg>
         </button>
-        <nav id="main-navigation" className={`workspace-nav${menuOpen ? ' is-open' : ''}`} aria-label="Main navigation">
+        <nav ref={navigationRef} id="main-navigation" className={`workspace-nav${menuOpen ? ' is-open' : ''}`} aria-label="Main navigation">
           {(selectedProject || isAdmin) && sections.map(([key, label]) => <button key={key} type="button"
-            aria-current={section === key ? 'page' : undefined} onClick={() => { setSection(key); setMenuOpen(false) }}>{label}</button>)}
+            aria-current={section === key ? 'page' : undefined} onClick={() => { setSection(key); closeMenu() }}>{label}</button>)}
+          <div className="mobile-account-info"><span>Signed in as</span><strong>{session.user.loginLabel}</strong></div>
           <button type="button" className="nav-signout" onClick={signOut}><Icon name="logout" />Sign out</button>
         </nav>
         <div className="account"><span>{session.user.loginLabel}</span><button type="button" onClick={signOut}><Icon name="logout" />Sign out</button></div>
       </>}
     </header>
+    {session && menuOpen && <button type="button" className="nav-backdrop" aria-label="Close navigation menu" onClick={() => closeMenu(true)} />}
 
     {!session && resetToken ? <>
       <h2>Reset password</h2>
@@ -336,21 +387,29 @@ export function App() {
             </select>
           </label>}
 
-          {section === 'reports' && taskId && <div className="task-detail-panel">
+          {section === 'reports' && taskId && <>
+            <button type="button" className="task-drawer-backdrop" aria-label="Close activity details" onClick={closeReportTask} />
+            <div ref={taskDrawerRef} className="task-detail-panel" role="dialog" aria-labelledby="selected-activity-heading">
             <div className="task-header">
-              <p className="eyebrow">Selected activity breakdown</p>
-              <button type="button" onClick={() => setTaskId('')}><Icon name="x" />Close activity detail</button>
+              <p className="eyebrow" id="selected-activity-heading">Selected activity</p>
+              <button ref={taskDrawerCloseRef} type="button" onClick={closeReportTask}><Icon name="x" />Close</button>
             </div>
             <TaskWorkspace key={`${projectId}-${taskId}-${visit}`} taskId={taskId} tasks={projectTasks}
               onSelectTask={openTaskById} session={session} section="reports" reportBaselineId={reportBaselineId}
               onTasksChange={() => setTaskListVersion(current => current + 1)}
               openWorkforce={() => setSection('workforce')} openBaseline={() => { setPlanningPanel('baseline'); setSection('planning') }} />
-          </div>}
+            </div>
+          </>}
 
           {(section === 'overview' || section === 'reports') && <ProjectReports key={projectId} session={session} projectId={projectId} mode={section}
+            projectRole={selectedProject.role}
             baselineId={reportBaselineId} setBaselineId={setReportBaselineId}
             canManage={canManage} openPlanning={() => { setPlanningPanel('baseline'); setSection('planning') }}
-            openTask={(id, targetSection) => {
+            openWorkforce={() => { setTaskId(''); setSection('workforce') }}
+            openSite={() => { setTaskId(''); setSection('site') }}
+            openReports={() => setSection('reports')}
+            openTask={(id, targetSection, trigger) => {
+              if (trigger) taskReturnFocusRef.current = trigger
               const task = projectTasks.find(row => row.id === Number(id) || row.sharedId === String(id))
               openTaskById(String(task?.sharedId || id))
               setSection(targetSection || (canSite && !canManage ? 'site' : 'reports'))
