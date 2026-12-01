@@ -158,7 +158,7 @@ export function MlStudy({ projectId, token }) {
             <ul>
               <li><strong>Kept separate by design:</strong> Unvalidated estimates are blocked from changing CWS baselines, crew bookings, or site reports.</li>
               <li><strong>Why it is not connected:</strong> The external UK infrastructure model did not beat keeping the original plan and does not reflect SME sites.</li>
-              <li><strong>Future research path:</strong> Completed CWS baselines and approved finish dates can later test whether an SME-specific model adds advisory value.</li>
+              <li><strong>Future research path:</strong> Later, completed CWS baselines and approved finish dates can be used to test if a SME-specific model adds advisory value.</li>
             </ul>
           </div>
         </aside>
