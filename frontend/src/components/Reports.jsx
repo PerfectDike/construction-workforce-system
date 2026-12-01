@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { Fragment, useEffect, useState } from 'react'
 import { buildProjectCsv, call, day } from '../api.js'
-import { ExpandableText, Icon, PaginationBar, ReportSkeleton, SkeletonLines, Spinner, StatusBadge, StatusBanner, TableSkeleton, usePagination } from './UiPrimitives.jsx'
+import { ExpandableText, Icon, PaginationBar, ReportSkeleton, SkeletonLines, Spinner, StatusBadge, StatusBanner, TableDetailToggle, TableSkeleton, usePagination } from './UiPrimitives.jsx'
 
 function statusPresentation(row) {
   if (row.overdue) return { tone: 'danger', text: 'Unfinished · Overdue' }
@@ -85,6 +85,7 @@ export function ProjectReports({ session, projectId, projectRole, openTask, open
   const [statusFilter, setStatusFilter] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [csvNotice, setCsvNotice] = useState('')
+  const [expandedEvidenceId, setExpandedEvidenceId] = useState('')
   const token = session.token
 
   useEffect(() => {
@@ -286,7 +287,9 @@ export function ProjectReports({ session, projectId, projectRole, openTask, open
             <thead><tr><th scope="col" className="sticky-col">Activity</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Baseline finish</th><th scope="col">Actual finish</th><th scope="col">Variance</th><th scope="col">Planned</th><th scope="col">Recorded</th><th scope="col">Evidence</th></tr></thead>
             <tbody>{pager.visible.map(row => {
               const badge = statusPresentation(row)
-              return <tr key={row.taskId}>
+              const evidenceId = `report-evidence-${String(row.taskId).replace(/[^a-zA-Z0-9_-]/g, '-')}`
+              const evidenceOpen = expandedEvidenceId === row.taskId
+              return <Fragment key={row.taskId}><tr>
                 <th scope="row" className="sticky-col">
                   <button type="button" className="text-button" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>{row.taskId}</button>
                   {' · '}
@@ -304,12 +307,19 @@ export function ProjectReports({ session, projectId, projectRole, openTask, open
                 <td className="nowrap">{row.finishVarianceDays == null ? 'Not available' : `${row.finishVarianceDays > 0 ? '+' : ''}${row.finishVarianceDays} d`}</td>
                 <td className="nowrap">{row.plannedHours} h</td>
                 <td className="nowrap">{row.recordedHours == null ? 'Not reported' : `${row.recordedHours} h`}</td>
-                <td><details><summary>Sources</summary>
-                  <p>{row.sources.baselineId ? `Baseline v${report.baseline.versionNo} (ID ${row.sources.baselineId})` : 'Not in selected baseline'}; activity {row.taskId}</p>
-                  <ul>{row.sources.allocations.map(source => <li key={`a${source.id}`}>Allocation #{source.id} · {day(source.workDate)} · {source.allocatedHours} h</li>)}
-                    {row.sources.updates.map(source => <li key={`u${source.id}`}>Update #{source.id} · {source.allocationId ? `allocation #${source.allocationId}` : 'progress only'} · {day(source.workDate)} · {source.recordedHours == null ? 'No hours' : `${source.recordedHours} h`}{source.progressPercent != null ? ` · ${source.progressPercent}%` : ''}</li>)}</ul>
-                </details></td>
+                <td><TableDetailToggle open={evidenceOpen} controls={evidenceId} onClick={() => setExpandedEvidenceId(evidenceOpen ? '' : row.taskId)}>Sources</TableDetailToggle></td>
               </tr>
+              {evidenceOpen && <tr className="table-detail-row"><td colSpan="9">
+                <div className="table-detail-panel" id={evidenceId}>
+                  <div className="table-detail-heading"><strong>Evidence for {row.taskId}</strong><span className="explanation">Approved records used in this report</span></div>
+                  <div className="source-records-grid">
+                    <div><h4>Baseline</h4><p>{row.sources.baselineId ? `Version ${report.baseline.versionNo} (ID ${row.sources.baselineId}); activity ${row.taskId}` : 'Not in selected baseline'}</p></div>
+                    <div><h4>Allocations</h4>{row.sources.allocations.length ? <ul>{row.sources.allocations.map(source => <li key={`a${source.id}`}>Allocation #{source.id} · {day(source.workDate)} · {source.allocatedHours} h</li>)}</ul> : <p className="explanation">No approved allocations</p>}</div>
+                    <div><h4>Site updates</h4>{row.sources.updates.length ? <ul>{row.sources.updates.map(source => <li key={`u${source.id}`}>Update #{source.id} · {source.allocationId ? `allocation #${source.allocationId}` : 'progress only'} · {day(source.workDate)} · {source.recordedHours == null ? 'No hours' : `${source.recordedHours} h`}{source.progressPercent != null ? ` · ${source.progressPercent}%` : ''}</li>)}</ul> : <p className="explanation">No approved site updates</p>}</div>
+                  </div>
+                </div>
+              </td></tr>}
+              </Fragment>
             })}</tbody>
           </table></div>
           <PaginationBar pager={pager} label="activities" />

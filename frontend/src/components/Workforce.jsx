@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { Fragment, useEffect, useState } from 'react'
 import { call, day, formatStatusLabel, validDay } from '../api.js'
-import { ActionForm, ExpandableText, Icon, SkeletonLines, Spinner, StatusBadge, StatusBanner } from './UiPrimitives.jsx'
+import { ActionForm, ExpandableText, Icon, SkeletonLines, Spinner, StatusBadge, StatusBanner, TableDetailToggle } from './UiPrimitives.jsx'
 
 export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
   const [newWorkerId, setNewWorkerId] = useState('')
@@ -10,6 +10,7 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
   const [optionsLoading, setOptionsLoading] = useState(false)
   const [optionsError, setOptionsError] = useState('')
   const [optionsRetry, setOptionsRetry] = useState(0)
+  const [editingAllocationId, setEditingAllocationId] = useState(null)
 
   const [availWorkerId, setAvailWorkerId] = useState('')
   const [availDate, setAvailDate] = useState('')
@@ -51,14 +52,19 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
     <h3>Worker allocations ({allocations.length})</h3>
     {allocations.length ? <div className="report-table-wrap"><table className="stack-mobile">
       <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Work date</th><th scope="col">Hours</th>{workflow.permissions.allocate && <th scope="col">Actions</th>}</tr></thead>
-      <tbody>{allocations.map(row => <tr key={row.id}>
+      <tbody>{allocations.map(row => {
+        const editorId = `allocation-editor-${row.id}`
+        const editorOpen = editingAllocationId === row.id
+        return <Fragment key={row.id}><tr>
         <th scope="row" className="nowrap">Allocation #{row.id}</th>
         <td data-label="Worker">{row.worker.label} ({row.worker.sharedId})</td>
         <td data-label="Work date" className="nowrap">{day(row.workDate)}</td>
         <td data-label="Hours" className="nowrap">{row.allocatedHours} h</td>
-        {workflow.permissions.allocate && <td data-label="Actions">
-          <details>
-            <summary>Edit or cancel</summary>
+        {workflow.permissions.allocate && <td data-label="Actions"><TableDetailToggle open={editorOpen} controls={editorId} onClick={() => setEditingAllocationId(editorOpen ? null : row.id)}>Edit or cancel</TableDetailToggle></td>}
+      </tr>
+      {workflow.permissions.allocate && editorOpen && <tr className="table-detail-row"><td colSpan="5"><div className="table-detail-panel" id={editorId}>
+          <div className="table-detail-heading"><strong>Edit allocation #{row.id}</strong><span className="explanation">Change the assignment or cancel it with a reason</span></div>
+          <div className="table-detail-form-grid">
             <ActionForm button="Save change" icon="check" busy={busy} onSave={async values => {
               await mutate(`/allocations/${row.id}`, 'PATCH', {
                 workerId: values.get('workerId'), workDate: values.get('workDate'),
@@ -79,9 +85,9 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
             }}>
               <label>Cancellation reason<input name="reason" required /></label>
             </ActionForm>
-          </details>
-        </td>}
-      </tr>)}</tbody>
+          </div>
+      </div></td></tr>}
+      </Fragment>})}</tbody>
     </table></div> : <p className="empty-state">No workers allocated to this activity yet.</p>}
 
     {workflow.permissions.allocate && allocationHistory.length > 0 && <details className="action-panel">

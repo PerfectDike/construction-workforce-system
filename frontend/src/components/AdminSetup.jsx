@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { Fragment, useEffect, useState } from 'react'
 import { call, formatRoleLabel } from '../api.js'
-import { ActionForm, ExpandableText, PaginationBar, StatusBadge, StatusBanner, TableSkeleton, usePagination } from './UiPrimitives.jsx'
+import { ActionForm, ExpandableText, PaginationBar, StatusBadge, StatusBanner, TableDetailToggle, TableSkeleton, usePagination } from './UiPrimitives.jsx'
 
 export function AdminSetup({ token, projects = [], onProjectCreated }) {
   const [skills, setSkills] = useState([])
@@ -9,6 +9,7 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tempCredentialNotice, setTempCredentialNotice] = useState('')
+  const [editingWorkerId, setEditingWorkerId] = useState('')
 
   const refresh = async () => {
     setLoading(true)
@@ -117,13 +118,19 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
       : workers.length ? <>
         <div className="report-table-wrap"><table className="stack-mobile">
           <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Daily capacity</th><th scope="col">Skills</th><th scope="col">Profile change</th></tr></thead>
-          <tbody>{workerPager.visible.map(worker => <tr key={worker.sharedId}>
+          <tbody>{workerPager.visible.map(worker => {
+            const editorId = `worker-editor-${worker.sharedId}`
+            const editorOpen = editingWorkerId === worker.sharedId
+            return <Fragment key={worker.sharedId}><tr>
             <th scope="row" className="nowrap">{worker.sharedId}</th>
             <td data-label="Worker">{worker.label}</td>
             <td data-label="Daily capacity" className="nowrap">{worker.dailyCapacityHours} hours</td>
             <td data-label="Skills"><ExpandableText text={worker.skills.join(', ')} fallback="None" /></td>
-            <td data-label="Profile change">
-              <details><summary>Edit</summary><ActionForm button="Save" icon="check" onSave={async values => {
+            <td data-label="Profile change"><TableDetailToggle open={editorOpen} controls={editorId} onClick={() => setEditingWorkerId(editorOpen ? '' : worker.sharedId)}>Edit profile</TableDetailToggle></td>
+          </tr>
+          {editorOpen && <tr className="table-detail-row"><td colSpan="5"><div className="table-detail-panel" id={editorId}>
+              <div className="table-detail-heading"><strong>Edit {worker.label}</strong><span className="explanation">Update capacity, skills, and audit reason</span></div>
+              <ActionForm button="Save" icon="check" onSave={async values => {
                 const result = await call(`/setup/workers/${worker.sharedId}`, {
                   token, method: 'PATCH', data: {
                     label: values.get('label'),
@@ -145,9 +152,9 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
                   </div>
                 </fieldset>
                 <label>Reason for change<input name="reason" required /></label>
-              </ActionForm></details>
-            </td>
-          </tr>)}</tbody>
+              </ActionForm>
+          </div></td></tr>}
+          </Fragment>})}</tbody>
         </table></div>
         <PaginationBar pager={workerPager} label="workers" />
       </> : <p className="empty-state">No workers created yet.</p>}

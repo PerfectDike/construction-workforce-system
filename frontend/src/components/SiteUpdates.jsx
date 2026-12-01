@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { Fragment, useState } from 'react'
 import { day, formatStatusLabel } from '../api.js'
-import { ActionForm, ExpandableText, StatusBadge } from './UiPrimitives.jsx'
+import { ActionForm, ExpandableText, StatusBadge, TableDetailToggle } from './UiPrimitives.jsx'
 
 function statusTone(status) {
   if (status === 'APPROVED') return 'ok'
@@ -10,6 +10,7 @@ function statusTone(status) {
 }
 
 function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
+  const [openDecisionId, setOpenDecisionId] = useState(null)
   if (!rows.length) return <p className="empty-state">{emptyMessage}</p>
   return <div className="report-table-wrap"><table className="stack-mobile">
     <thead>
@@ -23,7 +24,12 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
         {permissions.approveHours && <th scope="col">Decision</th>}
       </tr>
     </thead>
-    <tbody>{rows.map(update => <tr key={update.id}>
+    <tbody>{rows.map(update => {
+      const decisionId = `update-decision-${update.id}`
+      const decisionOpen = openDecisionId === update.id
+      const canReject = update.status === 'SUBMITTED'
+      const canWithdraw = update.status === 'APPROVED' && update.isCurrent
+      return <Fragment key={update.id}><tr>
       <th scope="row" className="nowrap">
         Update #{update.id}
         <div className="explanation">{update.allocationId ? `Allocation #${update.allocationId}` : 'Progress only'}</div>
@@ -49,27 +55,20 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
           await mutate(`/site-updates/${update.id}/approve`, 'POST', {})
           return 'Site update approved.'
         }} />}
-        {update.status === 'SUBMITTED' && <details>
-          <summary>Reject</summary>
-          <ActionForm button="Confirm reject" pendingLabel="Rejecting..." icon="x" busy={busy} onSave={async values => {
-            await mutate(`/site-updates/${update.id}/reject`, 'POST', { reason: values.get('reason').trim() })
-            return 'Site update rejected.'
-          }}>
-            <label>Rejection reason<input name="reason" required /></label>
-          </ActionForm>
-        </details>}
-        {update.status === 'APPROVED' && update.isCurrent && <details>
-          <summary>Withdraw</summary>
-          <ActionForm button="Confirm withdraw" pendingLabel="Withdrawing..." icon="x" busy={busy} onSave={async values => {
-            await mutate(`/site-updates/${update.id}/withdraw`, 'POST', { reason: values.get('reason').trim() })
-            return 'Site update withdrawn.'
-          }}>
-            <label>Withdrawal reason<input name="reason" required /></label>
-          </ActionForm>
-        </details>}
+        {(canReject || canWithdraw) && <TableDetailToggle open={decisionOpen} controls={decisionId} onClick={() => setOpenDecisionId(decisionOpen ? null : update.id)}>{canReject ? 'Reject update' : 'Withdraw update'}</TableDetailToggle>}
         {!update.canApprove && update.status === 'SUBMITTED' && <span className="explanation">Cannot approve own entry</span>}
       </td>}
-    </tr>)}</tbody>
+    </tr>
+    {permissions.approveHours && decisionOpen && (canReject || canWithdraw) && <tr className="table-detail-row"><td colSpan="7"><div className="table-detail-panel" id={decisionId}>
+      <div className="table-detail-heading"><strong>{canReject ? `Reject update #${update.id}` : `Withdraw update #${update.id}`}</strong><span className="explanation">This reason is retained in the audit history</span></div>
+      <ActionForm button={canReject ? 'Confirm reject' : 'Confirm withdraw'} pendingLabel={canReject ? 'Rejecting...' : 'Withdrawing...'} icon="x" busy={busy} onSave={async values => {
+        await mutate(`/site-updates/${update.id}/${canReject ? 'reject' : 'withdraw'}`, 'POST', { reason: values.get('reason').trim() })
+        return canReject ? 'Site update rejected.' : 'Site update withdrawn.'
+      }}>
+        <label>{canReject ? 'Rejection' : 'Withdrawal'} reason<input name="reason" required /></label>
+      </ActionForm>
+    </div></td></tr>}
+    </Fragment>})}</tbody>
   </table></div>
 }
 

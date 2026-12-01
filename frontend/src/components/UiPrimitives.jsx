@@ -9,6 +9,7 @@ export function Icon({ name }) {
     refresh: <><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></>,
     prev: <polyline points="15 18 9 12 15 6" />,
     next: <polyline points="9 18 15 12 9 6" />,
+    chevronDown: <polyline points="6 9 12 15 18 9" />,
     list: <><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></>,
     arrowRight: <><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></>,
     userPlus: <><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="8.5" cy="7" r="4" /><line x1="20" y1="8" x2="20" y2="14" /><line x1="23" y1="11" x2="17" y2="11" /></>,
@@ -58,6 +59,12 @@ export function ExpandableText({ text, limit = 110, fallback = '' }) {
       {expanded ? 'Less' : 'More'}
     </button>
   </span>
+}
+
+export function TableDetailToggle({ open, controls, onClick, children }) {
+  return <button type="button" className="table-detail-toggle" aria-expanded={open} aria-controls={controls} onClick={onClick}>
+    {children}<Icon name="chevronDown" />
+  </button>
 }
 
 export function usePagination(items, defaultPageSize = 25) {

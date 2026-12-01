@@ -44,7 +44,7 @@ To create a production build instead, run `npm run build` from the `frontend` di
 
 ## Demo data
 
-The seed command creates fictional accounts from the shared fixture. Use each account's `example.test` email address as its login label; the demo password is `DemoPass123!`.
+The seed command creates fictional accounts from the shared fixture for local testing. Use each account's `example.test` email address as its login label; the local seed password is `DemoPass123!` (use unique credentials in any hosted environment).
 
 To use the setup screen, set `CWS_ADMIN_EMAIL` to a separate fictional `@example.test` email and `CWS_ADMIN_INITIAL_PASSWORD` to a unique password of at least 12 characters, then run `npm run db:admin`. The command creates the administrator once and does not reset its password on later runs. After signing in, open **Setup** to create projects, skills, and worker profiles. Use **Planning → Project access** to assign an existing fictional account to the selected project. The same account signs in across its projects; its project role can differ by project.
 
@@ -54,4 +54,8 @@ For local account creation and password recovery, configure `TEST_MAILBOX_DIR` a
 
 ## Tests
 
-Run the backend test suite from the `backend` directory with `npm test`. Independent expected results for the tests are maintained under `backend/test`.
+- **Backend unit and API tests:** Run `npm test` from the `backend` directory.
+- **Isolated fresh-database integration tests:** Run `npm run test:db` from the `backend` directory (creates, migrates, and seeds a fresh PostgreSQL database per suite, including `ml.test.js` and `safeguards.test.js`).
+- **Frontend helper tests and build:** Run `npm test` and `npm run build` from the `frontend` directory.
+
+Independent expected results for the tests are maintained under `backend/test`.
