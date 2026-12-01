@@ -20,6 +20,7 @@ import { ProjectAccounts, ProjectBaselineApproval, ProjectTaskCreation } from '.
 import { PendingUpdatesQueue, ProjectReports } from './components/Reports.jsx'
 import { AdminSetup } from './components/AdminSetup.jsx'
 import { TaskWorkspace } from './components/TaskWorkspace.jsx'
+import { MlStudy } from './components/MlStudy.jsx'
 
 function readTokenExpMs(token) {
   try {
@@ -253,7 +254,8 @@ export function App() {
     ['overview', 'Overview'],
     ...(canManage ? [['planning', 'Planning'], ['workforce', 'Workforce']] : []),
     ...(canSite ? [['site', 'Site updates']] : []),
-    ['reports', 'Reports']
+    ['reports', 'Reports'],
+    ...(canManage ? [['ml', 'Duration estimator']] : [])
   ]
 
   useEffect(() => {
@@ -368,7 +370,7 @@ export function App() {
         actionLabel="Sign out now" onAction={signOut} onDismiss={() => setSessionExpiringSoon(false)} />}
       {projectsError && <StatusBanner kind="error" message={projectsError} actionLabel="Retry" onAction={() => { setProjectsRetry(n => n + 1); setTaskListVersion(n => n + 1) }} onDismiss={() => setProjectsError('')} />}
       {projectsLoading && !projects.length && <section><SkeletonLines count={2} label="Loading projects" /></section>}
-      {projects.length > 0 && <div className="project-bar"><label className="project-switcher">Project<select value={projectId} onChange={event => { setProjectId(event.target.value); setReportBaselineId(''); setTaskId(''); setPlanningPanel('activity'); setSection('overview'); setMenuOpen(false) }}>
+      {section !== 'ml' && projects.length > 0 && <div className="project-bar"><label className="project-switcher">Project<select value={projectId} onChange={event => { setProjectId(event.target.value); setReportBaselineId(''); setTaskId(''); setPlanningPanel('activity'); setSection('overview'); setMenuOpen(false) }}>
         {projects.map(project => <option key={project.sharedId} value={project.sharedId}>{project.name} ({project.sharedId})</option>)}
       </select></label>{selectedProject && <p className="project-context">Your role: {formatRoleLabel(selectedProject.role)}</p>}</div>}
 
@@ -425,13 +427,15 @@ export function App() {
 
           {section === 'site' && canManage && !taskId && <PendingUpdatesQueue projectId={projectId} token={session.token} onOpenTask={openTaskById} />}
 
-          {section !== 'overview' && section !== 'reports' && (section !== 'planning' || planningPanel === 'activity') && taskId &&
+          {section === 'ml' && <MlStudy key={projectId} projectId={projectId} token={session.token} />}
+
+          {['planning', 'workforce', 'site'].includes(section) && (section !== 'planning' || planningPanel === 'activity') && taskId &&
             <TaskWorkspace key={`${projectId}-${taskId}-${visit}`} taskId={taskId} tasks={projectTasks}
               onSelectTask={openTaskById} session={session} section={section} reportBaselineId={reportBaselineId}
               onTasksChange={() => setTaskListVersion(current => current + 1)}
               openWorkforce={() => setSection('workforce')} openBaseline={() => { setPlanningPanel('baseline'); setSection('planning') }} />}
 
-          {section !== 'overview' && section !== 'reports' && (section !== 'planning' || planningPanel === 'activity') && !taskId &&
+          {['planning', 'workforce', 'site'].includes(section) && (section !== 'planning' || planningPanel === 'activity') && !taskId &&
             <ActivityListSection section={section} canManage={canManage} projectTasks={projectTasks}
               tasksLoading={tasksLoading} onSelectTask={openTaskById} />}
 

@@ -7,6 +7,7 @@ const updates = require('./routes/site-updates')
 const reports = require('./routes/reports')
 const accounts = require('./routes/accounts')
 const setup = require('./routes/setup')
+const ml = require('./routes/ml')
 
 const app = express()
 app.use((_req, res, next) => {
@@ -28,6 +29,7 @@ app.use('/api', updates)
 app.use('/api', reports)
 app.use('/api', accounts)
 app.use('/api', setup)
+app.use('/api', ml)
 app.use((error, _req, res, _next) => {
   if (error?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON' } })

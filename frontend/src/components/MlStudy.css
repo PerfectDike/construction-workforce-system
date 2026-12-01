@@ -1,0 +1,33 @@
+.ml-study { width: 100%; min-width: 0; }
+.ml-study h2 { margin: 0 0 .4rem; }
+.ml-intro { margin: 0 0 1.15rem; color: #344752; line-height: 1.5; max-width: 56rem; }
+.ml-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.ml-main, .ml-aside { min-width: 0; display: grid; gap: 1rem; }
+.ml-study fieldset { min-width: 0; }
+.ml-entry-card { margin: 0; padding: 1.25rem; border: 1px solid #c6d0d5; background: #f8fafb; }
+.ml-primary-input { width: 100%; }
+.ml-primary-input label { display: block; font-weight: 600; margin-bottom: .35rem; }
+.ml-entry-card button { margin-top: .85rem; }
+.ml-input-unit { display: block; margin-top: .35rem; color: #51636e; font-size: .88rem; }
+.ml-result { margin: 0; padding: 1.25rem; border: 1px solid #c6d0d5; border-left: 4px solid #274b60; background: #edf5f7; }
+.ml-result-empty { background: #f8fafb; border-left: 1px solid #c6d0d5; color: #51636e; }
+.ml-result-heading h3 { margin: 0 0 .5rem; color: #173e54; }
+.ml-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; margin: .5rem 0 .75rem; }
+.ml-comparison div { min-width: 0; padding: .85rem; background: #fff; border: 1px solid #c6d0d5; }
+.ml-comparison span { display: block; color: #51636e; font-size: .85rem; }
+.ml-comparison strong { display: block; margin-top: .25rem; color: #173e54; font-size: 1.35rem; }
+.ml-comparison small { font-size: .85rem; font-weight: 400; }
+.ml-difference { margin: 0; font-weight: 600; }
+.ml-notice { padding: 1.1rem 1.2rem; border: 1px solid #c6d0d5; background: #f8fafb; }
+.ml-cws-context { padding: 1.1rem 1.2rem; border: 1px solid #c6d0d5; background: #fff; }
+.ml-notice h3, .ml-cws-context h3 { margin: 0 0 .55rem; font-size: 1rem; color: #173e54; }
+.ml-notice ul, .ml-cws-context ul { margin: 0; padding-left: 1.15rem; display: grid; gap: .45rem; color: #243842; line-height: 1.45; font-size: .92rem; }
+
+@media (max-width: 52rem) {
+  .ml-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 34rem) {
+  .ml-entry-card, .ml-result, .ml-notice, .ml-cws-context { padding: 1rem; }
+  .ml-comparison { grid-template-columns: 1fr; gap: .75rem; }
+}

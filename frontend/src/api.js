@@ -66,6 +66,11 @@ export async function call(path, { token, method = 'GET', data, signal } = {}) {
     if (response.status === 401 && token && !path.startsWith('/auth/login')) {
       throw new Error('Your session has expired. Sign in again.')
     }
+    if (body === null && /^\s*</.test(text)) {
+      throw new Error(response.status === 404
+        ? 'This API endpoint is unavailable. Restart your local backend or deploy the matching backend version.'
+        : `Server error (${response.status}). Check backend configuration.`)
+    }
     throw new Error(
       body?.error?.message ||
       (text && text.length < 180 ? text.trim() : `Server error (${response.status}). Check backend configuration.`)
@@ -205,7 +210,7 @@ export function buildProjectCsv(report) {
 export function parseHashState(hashText) {
   const clean = (hashText || '').replace(/^#/, '')
   const params = new URLSearchParams(clean)
-  const validSections = new Set(['setup', 'overview', 'planning', 'workforce', 'site', 'reports'])
+  const validSections = new Set(['setup', 'overview', 'planning', 'workforce', 'site', 'reports', 'ml'])
   const validPanels = new Set(['activity', 'baseline', 'accounts'])
   const tab = params.get('tab')
   const panel = params.get('panel')

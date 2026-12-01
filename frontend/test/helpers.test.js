@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   baselineScheduleChanges,
   buildProjectCsv,
+  call,
   day,
   formatHashState,
   formatRoleLabel,
@@ -14,6 +15,20 @@ import {
   validateWorkingPlan,
   validDay
 } from '../src/api.js'
+
+test('API errors hide HTML error pages while preserving structured validation messages', async () => {
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 404, text: async () => '<!DOCTYPE html><pre>Cannot GET /api/ml/study-summary</pre>' })
+    await assert.rejects(call('/ml/study-summary'), /Restart your local backend/)
+    globalThis.fetch = async () => ({ ok: false, status: 502, text: async () => '<html>Bad gateway</html>' })
+    await assert.rejects(call('/ml/study-summary'), /^Error: Server error \(502\)/)
+    globalThis.fetch = async () => ({ ok: false, status: 422, text: async () => JSON.stringify({ error: { message: 'Enter a positive duration' } }) })
+    await assert.rejects(call('/ml/study-summary'), /Enter a positive duration/)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
 
 test('day and validDay validate strict YYYY-MM-DD calendar dates', () => {
   assert.equal(day('2026-11-04T00:00:00.000Z'), '2026-11-04')
@@ -116,6 +131,9 @@ test('safeCsvCell protects spreadsheet formulas and buildProjectCsv includes Pro
 })
 
 test('hash routing round-trips project, section, panel, and taskId cleanly', () => {
+  const mlHash = formatHashState({ projectId: 'P001', section: 'ml', taskId: 'T102' })
+  assert.equal(mlHash, '#project=P001&tab=ml')
+  assert.equal(parseHashState(mlHash).section, 'ml')
   const encoded = formatHashState({ projectId: 'P001', section: 'planning', planningPanel: 'baseline', taskId: 'T102' })
   assert.equal(encoded, '#project=P001&tab=planning&panel=baseline&task=T102')
   assert.deepEqual(parseHashState(encoded), {
