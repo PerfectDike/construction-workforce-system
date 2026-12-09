@@ -14,6 +14,11 @@ const { isMailConfigured } = require('./services/mail')
 
 const app = express()
 app.disable('x-powered-by')
+app.set('etag', false)
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+})
 app.use(helmet({
   contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
   crossOriginResourcePolicy: { policy: 'same-site' },

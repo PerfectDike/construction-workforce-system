@@ -9,6 +9,7 @@ import {
   formatHashState,
   formatRoleLabel,
   formatStatusLabel,
+  formatVarianceLabel,
   parseHashState,
   planChangeSummary,
   readableDay,
@@ -75,6 +76,12 @@ test('formatRoleLabel and formatStatusLabel render consistent sentence-case labe
   assert.equal(formatStatusLabel('SUPERSEDED'), 'Superseded')
   assert.equal(formatStatusLabel('REVISED'), 'Revised')
   assert.equal(formatStatusLabel('CANCELLED'), 'Cancelled')
+  assert.equal(formatVarianceLabel(0), 'On time')
+  assert.equal(formatVarianceLabel(3), '3 days late')
+  assert.equal(formatVarianceLabel(1), '1 day late')
+  assert.equal(formatVarianceLabel(-1), '1 day early')
+  assert.equal(formatVarianceLabel(-2), '2 days early')
+  assert.equal(formatVarianceLabel(null), 'Pending finish')
 })
 
 test('validateWorkingPlan and validateNewTask reject invalid dates, milestones, and cycles', () => {

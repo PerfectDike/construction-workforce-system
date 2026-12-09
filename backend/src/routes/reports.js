@@ -27,8 +27,20 @@ router.get('/reports/tasks/:taskId', async (req, res, next) => {
     } else baseline = await prisma.baseline.findFirst({ where: { projectId: task.projectId }, orderBy: { versionNo: 'desc' }, include: { tasks: true } })
     if (!baseline) return res.status(404).json({ error: { code: 'BASELINE_NOT_FOUND', message: 'Approved baseline not found' } })
     const planned = baseline.tasks.find(row => row.taskId === task.id)
-    const allocations = await prisma.allocation.findMany({ where: { taskId: task.id, status: 'APPROVED' }, orderBy: { id: 'asc' } })
-    const updates = await prisma.siteUpdate.findMany({ where: { taskId: task.id, status: 'APPROVED', isCurrent: true }, orderBy: [{ workDate: 'asc' }, { id: 'asc' }] })
+    const allocations = await prisma.allocation.findMany({
+      where: { taskId: task.id, status: 'APPROVED' },
+      include: { worker: { select: { label: true, sharedId: true } } },
+      orderBy: { id: 'asc' }
+    })
+    const updates = await prisma.siteUpdate.findMany({
+      where: { taskId: task.id, status: 'APPROVED', isCurrent: true },
+      include: {
+        author: { select: { loginLabel: true } },
+        approvedBy: { select: { loginLabel: true } },
+        allocation: { select: { worker: { select: { label: true, sharedId: true } } } }
+      },
+      orderBy: [{ workDate: 'asc' }, { id: 'asc' }]
+    })
     const finished = updates.filter(row => row.actualFinishDate).at(-1)
     const latestProgress = updates.filter(row => row.progressPercent !== null).at(-1)
     const progressPercent = finished ? (finished.progressPercent ?? 100) : (latestProgress?.progressPercent ?? null)
@@ -41,7 +53,25 @@ router.get('/reports/tasks/:taskId', async (req, res, next) => {
       plannedHours: allocations.reduce((n, a) => n + Number(a.allocatedHours), 0),
       recordedHours: recorded.length ? recorded.reduce((n, u) => n + Number(u.recordedHours), 0) : null,
       hoursStatus: recorded.length ? 'reported' : 'not_reported',
-      sources: { baselineId: baseline.id, taskId: task.id, allocationIds: allocations.map(a => a.id), updateIds: updates.map(u => u.id), baselineTask: planned || null, allocations, updates: updates.map(({ id, workDate, recordedHours, progressPercent: pct, actualFinishDate, allocationId }) => ({ id, workDate, recordedHours, progressPercent: pct, actualFinishDate, allocationId })) } })
+      sources: {
+        baselineId: baseline.id,
+        taskId: task.id,
+        allocationIds: allocations.map(a => a.id),
+        updateIds: updates.map(u => u.id),
+        baselineTask: planned || null,
+        allocations: allocations.map(({ worker, ...a }) => ({
+          ...a,
+          workerLabel: worker?.label || null,
+          workerSharedId: worker?.sharedId || null
+        })),
+        updates: updates.map(({ id, workDate, recordedHours, progressPercent: pct, actualFinishDate, allocationId, author, approvedBy, allocation }) => ({
+          id, workDate, recordedHours, progressPercent: pct, actualFinishDate, allocationId,
+          authorLabel: author?.loginLabel || null,
+          approvedByLabel: approvedBy?.loginLabel || null,
+          workerLabel: allocation?.worker?.label || null,
+          workerSharedId: allocation?.worker?.sharedId || null
+        }))
+      } })
   } catch (e) { next(e) }
 })
 router.get('/reports/projects/:projectId', async (req, res, next) => {
@@ -77,10 +107,16 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
       prisma.task.findMany({ where: { projectId: project.id }, orderBy: { taskCode: 'asc' } }),
       prisma.allocation.findMany({
         where: { task: { projectId: project.id }, status: 'APPROVED', workDate: { gte: from, lte: to } },
+        include: { worker: { select: { label: true, sharedId: true } } },
         orderBy: [{ workDate: 'asc' }, { id: 'asc' }]
       }),
       prisma.siteUpdate.findMany({
         where: { task: { projectId: project.id }, status: 'APPROVED', isCurrent: true, workDate: { lte: reportDate } },
+        include: {
+          author: { select: { loginLabel: true } },
+          approvedBy: { select: { loginLabel: true } },
+          allocation: { select: { worker: { select: { label: true, sharedId: true } } } }
+        },
         orderBy: [{ workDate: 'asc' }, { id: 'asc' }]
       })
     ])
@@ -111,10 +147,25 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
         sources: {
           baselineId: planned ? baseline.id : null,
           baselineTask: planned,
-          allocations: taskAllocations.map(row => ({ id: row.id, workerId: row.workerId, workDate: row.workDate, allocatedHours: row.allocatedHours })),
+          allocations: taskAllocations.map(row => ({
+            id: row.id,
+            workerId: row.workerId,
+            workerLabel: row.worker?.label || null,
+            workerSharedId: row.worker?.sharedId || null,
+            workDate: row.workDate,
+            allocatedHours: row.allocatedHours
+          })),
           updates: taskUpdates.map(row => ({
-            id: row.id, allocationId: row.allocationId, workDate: row.workDate,
-            recordedHours: row.recordedHours, actualFinishDate: row.actualFinishDate, progressPercent: row.progressPercent
+            id: row.id,
+            allocationId: row.allocationId,
+            workDate: row.workDate,
+            recordedHours: row.recordedHours,
+            actualFinishDate: row.actualFinishDate,
+            progressPercent: row.progressPercent,
+            authorLabel: row.author?.loginLabel || null,
+            approvedByLabel: row.approvedBy?.loginLabel || null,
+            workerLabel: row.allocation?.worker?.label || null,
+            workerSharedId: row.allocation?.worker?.sharedId || null
           }))
         }
       }

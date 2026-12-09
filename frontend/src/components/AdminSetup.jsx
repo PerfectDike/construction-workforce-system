@@ -2,7 +2,7 @@ import React, { Fragment, useEffect, useState } from 'react'
 import { call, formatRoleLabel } from '../api.js'
 import { ActionForm, ExpandableText, Icon, PaginationBar, StatusBadge, StatusBanner, TableDetailToggle, TableSkeleton, usePagination } from './UiPrimitives.jsx'
 
-export function AdminSetup({ token, projects = [], selectedProjectId = '', onProjectCreated, onOpenOverview }) {
+export function AdminSetup({ token, projects = [], selectedProjectId = '', syncTick = 0, onProjectCreated, onOpenOverview }) {
   const [skills, setSkills] = useState([])
   const [workers, setWorkers] = useState([])
   const [accounts, setAccounts] = useState([])
@@ -14,11 +14,12 @@ export function AdminSetup({ token, projects = [], selectedProjectId = '', onPro
   const [activeTool, setActiveTool] = useState('project')
   const [createdProject, setCreatedProject] = useState(null)
   const [memberProjectId, setMemberProjectId] = useState(selectedProjectId || projects[0]?.sharedId || '')
+  const [accountProjectId, setAccountProjectId] = useState(selectedProjectId || projects[0]?.sharedId || '')
   const [memberships, setMemberships] = useState([])
   const [membersLoading, setMembersLoading] = useState(false)
 
-  const refresh = async () => {
-    setLoading(true)
+  const refresh = async (silent = false) => {
+    if (!silent) setLoading(true)
     setError('')
     try {
       const [skillResult, workerResult, accountResult] = await Promise.all([
@@ -30,17 +31,20 @@ export function AdminSetup({ token, projects = [], selectedProjectId = '', onPro
       setWorkers(workerResult.workers)
       setAccounts(accountResult.accounts)
     } catch (err) {
-      setError(err.message)
+      if (!silent) setError(err.message)
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
-  useEffect(() => { refresh() }, [token])
+  useEffect(() => { refresh(false) }, [token])
+  useEffect(() => { if (syncTick > 0) refresh(true) }, [syncTick])
 
   useEffect(() => {
-    if (!memberProjectId && projects.length) setMemberProjectId(selectedProjectId || projects[0].sharedId)
-  }, [projects, selectedProjectId, memberProjectId])
+    const fallbackProject = selectedProjectId || projects[0]?.sharedId || ''
+    if (!memberProjectId && fallbackProject) setMemberProjectId(fallbackProject)
+    if (!accountProjectId && fallbackProject) setAccountProjectId(fallbackProject)
+  }, [projects, selectedProjectId, memberProjectId, accountProjectId])
 
   const loadMemberships = async targetId => {
     if (!targetId) { setMemberships([]); return }
@@ -57,7 +61,7 @@ export function AdminSetup({ token, projects = [], selectedProjectId = '', onPro
 
   useEffect(() => {
     if (activeTool === 'team' && memberProjectId) loadMemberships(memberProjectId)
-  }, [activeTool, memberProjectId, token])
+  }, [activeTool, memberProjectId, token, syncTick])
 
   const copyPassword = async () => {
     if (!tempCredential?.password || !navigator.clipboard) return
@@ -182,30 +186,34 @@ export function AdminSetup({ token, projects = [], selectedProjectId = '', onPro
 
     {activeTool === 'account' && <div className="setup-tool-card">
       <h3>Create project account</h3>
-      <p className="explanation">Creates an active demonstration account and displays its temporary sign-in password once above.</p>
+      <p className="explanation">Creates an active account, assigns it to the selected project immediately, and displays its one-time temporary password above.</p>
       <ActionForm button="Create account" icon="userPlus" resetOnSuccess onSave={async values => {
+        const chosenProject = accountProjectId || undefined
         const created = await call('/setup/accounts', {
           token, method: 'POST', data: {
             loginLabel: values.get('loginLabel'),
             roleName: values.get('roleName'),
-            projectId: values.get('projectId') || undefined
+            projectId: chosenProject
           }
         })
         await refresh()
+        if (chosenProject && activeTool === 'team') await loadMemberships(chosenProject)
         setTempCredential({ loginLabel: created.loginLabel, password: created.temporaryPassword })
         setCopiedNotice(false)
-        return `Created ${created.loginLabel} (${formatRoleLabel(created.roleName).toLowerCase()}). Copy the temporary password shown above.`
+        return `Created ${created.loginLabel} (${formatRoleLabel(created.roleName).toLowerCase()})${chosenProject ? ` and assigned to ${chosenProject}` : ''}. Copy the temporary password shown above.`
       }}>
-        <label>Account email <span className="field-hint">(@example.test)</span><input name="loginLabel" type="email" placeholder="site.lead@example.test" required /></label>
-        <label>Default role<select name="roleName" required>
+        <label>Account email<input name="loginLabel" type="email" placeholder="site.lead@example.test" required /></label>
+        <label>Project role<select name="roleName" required>
           <option value="PROJECT_MANAGER">Project manager</option>
           <option value="SITE_OFFICER">Site officer</option>
           <option value="VIEWER">Viewer</option>
         </select></label>
-        <label>Initial project <span className="field-hint">(optional)</span><select name="projectId" defaultValue={selectedProjectId}>
-          <option value="">None</option>
-          {projects.map(p => <option key={p.sharedId} value={p.sharedId}>{p.name} ({p.sharedId})</option>)}
-        </select></label>
+        <label>Assign to project <span className="field-hint">(recommended so the account appears on the project team right away)</span>
+          <select name="projectId" value={accountProjectId} onChange={e => setAccountProjectId(e.target.value)}>
+            <option value="">None (assign later)</option>
+            {projects.map(p => <option key={p.sharedId} value={p.sharedId}>{p.name} ({p.sharedId})</option>)}
+          </select>
+        </label>
       </ActionForm>
     </div>}
 

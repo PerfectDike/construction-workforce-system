@@ -42,7 +42,20 @@ h3 { font-size: 1.15rem; }
 .planning-back { margin-top: .3rem; border: 0; background: transparent; text-decoration: underline; }
 .add-activity-panel { border-left: 4px solid #274b60; }
 .setup-tool-card { border: 1px solid #aebdc4; border-left: 4px solid #274b60; background: #f8fafb; padding: 1.15rem 1.25rem; margin: 1rem 0 1.5rem; }
-.setup-tool-card h3 { margin-top: 0; }
+.setup-tool-card h3, .setup-tool-card h4 { margin-top: 0; }
+.guided-step-box { border: 1px solid #d3dde1; background: #fff; padding: .9rem 1rem; margin: .85rem 0; }
+.step-kicker { display: block; color: #274b60; font-size: .8rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin-bottom: .45rem; }
+.sub-section-block { border-top: 1px solid #c6d0d5; margin-top: 1.4rem; padding-top: 1.1rem; }
+.workflow-steps-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: .85rem 0 1rem; }
+.workflow-step-card { border: 1px solid #c6d0d5; background: #f8fafb; padding: .85rem 1rem; display: grid; gap: .2rem; }
+.workflow-step-card.is-done { border-left: 4px solid #28634b; background: #f3f9f6; }
+.workflow-step-card.is-active { border-left: 4px solid #a17434; background: #fff9f0; }
+.workflow-step-card strong { font-size: 1.05rem; color: #173e54; }
+.workflow-step-card span:last-child { font-size: .86rem; color: #445862; }
+.decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.decision-actions form { margin: 0; }
+.report-period-details { margin: .85rem 0 0; padding-top: .65rem; border-top: 1px solid #dfe7eb; }
+.report-period-details summary { font-size: .92rem; }
 .setup-team-grid { display: grid; gap: .5rem; }
 .setup-team-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(11rem, 1fr); align-items: center; gap: .75rem; margin: 0; padding: .4rem .6rem; border: 1px solid #d3dde1; background: #fff; }
 .setup-team-row select { margin-top: 0; }
@@ -302,7 +315,7 @@ details[open] > *:not(summary) { animation: cws-fade-up 170ms cubic-bezier(.22, 
   .planning-toolbar-actions button { flex: 1 1 10rem; }
   .overview-list li { align-items: flex-start; flex-direction: column; }
   .overview-task-link { width: 100%; min-height: 2.75rem; justify-content: flex-start; }
-  .report-controls { grid-template-columns: 1fr; }
+  .report-controls, .workflow-steps-strip { grid-template-columns: 1fr; }
   .report-search { max-width: none; width: 100%; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
   .metric { min-height: 7.25rem; padding: .75rem; }

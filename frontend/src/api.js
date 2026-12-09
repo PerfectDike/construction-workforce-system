@@ -9,6 +9,68 @@ export function readableDay(value) {
     .format(new Date(`${iso}T00:00:00Z`))
 }
 
+export function formatVarianceLabel(varianceDays) {
+  if (varianceDays == null) return 'Pending finish'
+  const count = Number(varianceDays)
+  if (count === 0) return 'On time'
+  const abs = Math.abs(count)
+  const unit = abs === 1 ? 'day' : 'days'
+  return count > 0 ? `${abs} ${unit} late` : `${abs} ${unit} early`
+}
+
+const SYNC_CHANNEL_NAME = 'cws-live-sync'
+let syncChannel = null
+function getSyncChannel() {
+  if (syncChannel || typeof BroadcastChannel === 'undefined') return syncChannel
+  try {
+    syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME)
+  } catch {
+    syncChannel = null
+  }
+  return syncChannel
+}
+
+export function notifyLiveSync() {
+  const stamp = String(Date.now())
+  try { getSyncChannel()?.postMessage({ stamp }) } catch {}
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(SYNC_CHANNEL_NAME, stamp)
+  } catch {}
+}
+
+export function subscribeLiveSync(onSync, intervalMs = 10000) {
+  if (typeof window === 'undefined') return () => {}
+  let lastRun = 0
+  const trigger = () => {
+    const now = Date.now()
+    if (now - lastRun < 400) return
+    lastRun = now
+    onSync()
+  }
+  const onVisibility = () => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') trigger()
+  }
+  const onStorage = event => {
+    if (event.key === SYNC_CHANNEL_NAME) trigger()
+  }
+  const channel = getSyncChannel()
+  const onMessage = () => trigger()
+  channel?.addEventListener?.('message', onMessage)
+  window.addEventListener('focus', trigger)
+  window.addEventListener('storage', onStorage)
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+  const timer = intervalMs > 0 ? window.setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') trigger()
+  }, intervalMs) : null
+  return () => {
+    channel?.removeEventListener?.('message', onMessage)
+    window.removeEventListener('focus', trigger)
+    window.removeEventListener('storage', onStorage)
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    if (timer) window.clearInterval(timer)
+  }
+}
+
 export function friendlyError(error) {
   const details = error?.details || {}
   if (error?.code === 'DEPENDENCY_DATE_CONFLICT' && details.predecessor && details.successor) {
@@ -92,6 +154,7 @@ export async function call(path, { token, method = 'GET', data, signal } = {}) {
       method,
       headers,
       signal,
+      cache: 'no-store',
       body: data === undefined ? undefined : JSON.stringify(data)
     })
   } catch (err) {
@@ -124,6 +187,9 @@ export async function call(path, { token, method = 'GET', data, signal } = {}) {
     throw error
   }
   if (body === null) throw new Error('Unexpected non-JSON response from the server.')
+  if (method !== 'GET' && method !== 'HEAD' && !path.startsWith('/auth/login') && !path.endsWith('/ml/estimate')) {
+    notifyLiveSync()
+  }
   return body
 }
 

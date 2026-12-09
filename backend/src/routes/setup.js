@@ -52,9 +52,13 @@ router.post('/setup/accounts', async (req, res, next) => {
     const actor = await admin(req.actor)
     const loginLabel = typeof req.body.loginLabel === 'string' ? req.body.loginLabel.trim().toLowerCase() : ''
     const roleName = req.body.roleName
-    if (!/^[a-z0-9._%+-]+@example\.test$/.test(loginLabel) ||
+    const allowedEmail = process.env.NODE_ENV === 'production'
+      ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginLabel)
+      : /^[a-z0-9._%+-]+@example\.test$/.test(loginLabel)
+    if (!allowedEmail || loginLabel.length > 254 ||
         !['PROJECT_MANAGER', 'SITE_OFFICER', 'VIEWER'].includes(roleName)) {
-      fail('Enter an @example.test email address and choose a role')
+      const emailHelp = process.env.NODE_ENV === 'production' ? 'valid email address' : '@example.test email address'
+      fail(`Enter a ${emailHelp} and choose a role`)
     }
     const existing = await prisma.user.findUnique({ where: { loginLabel } })
     if (existing) fail('Account already exists', 409)
@@ -119,7 +123,7 @@ router.get('/projects/:projectId/memberships', async (req, res, next) => {
   try {
     const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
     if (!project) fail('Project not found', 404)
-    await admin(req.actor)
+    await requireProject(req.actor, project.id, ['ADMIN', 'PROJECT_MANAGER'])
     const memberships = await prisma.projectMembership.findMany({ where: { projectId: project.id }, include: { user: { select: { id: true, loginLabel: true, sharedId: true } } }, orderBy: { userId: 'asc' } })
     res.json({ memberships: memberships.map(row => ({ ...row.user, roleName: row.roleName })) })
   } catch (e) { next(e) }

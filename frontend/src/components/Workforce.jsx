@@ -83,7 +83,7 @@ function AllocationEditorPanel({
   return <div className="table-detail-panel" id={`allocation-editor-${row.id}`}>
     <div className="table-detail-heading">
       <strong>Edit allocation #{row.id}</strong>
-      <span className="explanation">Change the assignment or cancel it with a reason</span>
+      <span className="explanation">Adjust worker, date, or hours, or cancel with a reason</span>
     </div>
     {linkedUpdate ? <StatusBanner kind="info"
       message={`Allocation #${row.id} has site update #${linkedUpdate.id} (${formatStatusLabel(linkedUpdate.status).toLowerCase()}). Reject or withdraw that site update before changing or cancelling this assignment.`}
@@ -113,6 +113,7 @@ function AllocationEditorPanel({
         </select></label>
         <label>Work date<input name="workDate" type="date" value={editDate}
           min={day(approvedActivity.startDate)} max={day(approvedActivity.finishDate)}
+          onClick={e => e.currentTarget.showPicker?.()}
           onChange={event => setEditDate(event.target.value)} required /></label>
         <label>Hours<input name="hours" type="number" min="0.01" step="0.01" value={editHours}
           aria-invalid={exceedsRemaining || undefined}
@@ -129,7 +130,7 @@ function AllocationEditorPanel({
               </span>
             : <span className="field-error">{describeWorkerFlags(selectedWorkerOption)}.</span>)}
           {!editLoading && missingAvailOnEdit && <button type="button" className="text-button" onClick={() => onDeclareAvailability(editWorkerId, editDate)}>
-            Declare availability for {selectedWorkerOption.label} on {readableDay(editDate)}
+            Set availability for {selectedWorkerOption.label} on {readableDay(editDate)}
           </button>}
           {!editLoading && unchanged && <span className="field-hint">Change the worker, work date, or hours before saving.</span>}
         </div>
@@ -153,6 +154,7 @@ function AllocationEditorPanel({
 }
 
 export function Workforce({ workflow, busy, mutate, token, openBaseline, openSite }) {
+  const [workforceTab, setWorkforceTab] = useState('assign')
   const [newWorkerId, setNewWorkerId] = useState('')
   const [preferredWorkerId, setPreferredWorkerId] = useState('')
   const [newWorkDate, setNewWorkDate] = useState('')
@@ -171,7 +173,6 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
   const [availWeekdaysOnly, setAvailWeekdaysOnly] = useState(true)
   const [availHours, setAvailHours] = useState('')
   const [availReason, setAvailReason] = useState('')
-  const availabilityRef = useRef(null)
   const availHoursInputRef = useRef(null)
 
   const { task, workers, allocations, baselines, allocationHistory = [], updates = [] } = workflow
@@ -196,8 +197,8 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
   const allocationGuidance = !newWorkDate ? 'Choose a date first.'
     : optionsLoading ? 'Checking workers for this date.'
       : !options ? ''
-        : !selectedOption ? 'Choose an eligible worker.'
-          : !newHours ? 'Enter the hours to assign.'
+        : !selectedOption ? 'Step 2: Choose an eligible worker above.'
+          : !newHours ? 'Step 3: Enter the hours to assign.'
             : exceedsCapacity ? 'Reduce the hours to the remaining amount shown above.' : ''
 
   const openAvailabilityFor = (workerId, dateStr) => {
@@ -206,16 +207,15 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
     const workerObj = workers.find(item => item.sharedId === targetWorkerId)
     const declared = targetDate ? workerObj?.availability?.find(slot => day(slot.workDate) === targetDate) : null
     if (targetWorkerId) setAvailWorkerId(targetWorkerId)
-    if (targetDate) setAvailDate(targetDate)
-    if (workerObj) setAvailHours(String(declared ? declared.availableHours : workerObj.dailyCapacityHours ?? 8))
-    if (availabilityRef.current) {
-      availabilityRef.current.open = true
-      availabilityRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      requestAnimationFrame(() => availHoursInputRef.current?.focus())
+    if (targetDate) {
+      setAvailMode('single')
+      setAvailDate(targetDate)
     }
+    if (workerObj) setAvailHours(String(declared ? declared.availableHours : workerObj.dailyCapacityHours ?? 8))
+    setWorkforceTab('availability')
+    requestAnimationFrame(() => availHoursInputRef.current?.focus())
   }
 
-  // Default the availability form to a worker who holds this activity's required skills.
   useEffect(() => {
     if (!availWorkerId && workers.length) {
       const preferred = skilledWorkers[0] || workers[0]
@@ -253,228 +253,234 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
   }, [options, preferredWorkerId])
 
   return <section>
-    <h3>Assigned workers ({allocations.length}{totalAssignedHours ? ` · ${totalAssignedHours} h` : ''})</h3>
     {allocationNotice && <StatusBanner kind="success" message={allocationNotice} onDismiss={() => setAllocationNotice('')} />}
-    {allocations.length ? <div className="report-table-wrap"><table className="stack-mobile">
-      <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Work date</th><th scope="col">Hours</th>{workflow.permissions.allocate && <th scope="col">Status</th>}{workflow.permissions.allocate && <th scope="col">Actions</th>}</tr></thead>
-      <tbody>{allocations.map(row => {
-        const editorId = `allocation-editor-${row.id}`
-        const editorOpen = editingAllocationId === row.id
-        const linkedUpdate = updates.find(update => update.allocationId === row.id &&
-          (update.status === 'SUBMITTED' || (update.status === 'APPROVED' && update.isCurrent)))
-        const rowFlags = row.flags || []
-        return <Fragment key={row.id}><tr>
-        <th scope="row" className="nowrap">Allocation #{row.id}</th>
-        <td data-label="Worker">{row.worker.label} ({row.worker.sharedId})</td>
-        <td data-label="Work date" className="nowrap">{day(row.workDate)}</td>
-        <td data-label="Hours" className="nowrap">{row.allocatedHours} h</td>
-        {workflow.permissions.allocate && <td data-label="Status">
-          <div className="badge-group">
-            {rowFlags.length === 0 && !linkedUpdate && <StatusBadge tone="ok">Active</StatusBadge>}
-            {rowFlags.map(flag => <StatusBadge key={flag} tone="danger">{ROW_FLAG_LABELS[flag] || flag}</StatusBadge>)}
-            {linkedUpdate && <StatusBadge tone={linkedUpdate.status === 'SUBMITTED' ? 'warn' : 'brand'}>
-              Update #{linkedUpdate.id} ({formatStatusLabel(linkedUpdate.status).toLowerCase()})
-            </StatusBadge>}
-          </div>
-        </td>}
-        {workflow.permissions.allocate && <td data-label="Actions"><TableDetailToggle open={editorOpen} controls={editorId} onClick={() => setEditingAllocationId(editorOpen ? null : row.id)}>Edit or cancel</TableDetailToggle></td>}
-      </tr>
-      {workflow.permissions.allocate && editorOpen && <tr className="table-detail-row"><td colSpan="6">
-        <AllocationEditorPanel
-          row={row}
-          task={task}
-          workers={workers}
-          approvedActivity={approvedActivity}
-          canAllocateToTask={canAllocateToTask}
-          linkedUpdate={linkedUpdate}
-          busy={busy}
-          mutate={mutate}
-          token={token}
-          openSite={openSite}
-          optionsVersion={optionsRetry}
-          onDeclareAvailability={openAvailabilityFor}
-          onCompleted={notice => {
-            setEditingAllocationId(null)
-            setAllocationNotice(notice)
+
+    {workflow.permissions.allocate && workers.length > 0 && <div className="site-report-choice" role="group" aria-label="Workforce actions">
+      <button type="button" aria-pressed={workforceTab === 'assign'} onClick={() => setWorkforceTab('assign')}>
+        1. Book workers{allocations.length ? ` (${allocations.length} booked)` : ''}
+      </button>
+      <button type="button" aria-pressed={workforceTab === 'availability'} onClick={() => {
+        setWorkforceTab('availability')
+        if (!availDate && (newWorkDate || approvedStart)) setAvailDate(newWorkDate || approvedStart)
+      }}>
+        2. Set worker availability
+      </button>
+      {allocationHistory.length > 0 && <button type="button" aria-pressed={workforceTab === 'history'} onClick={() => setWorkforceTab('history')}>
+        History ({allocationHistory.length})
+      </button>}
+    </div>}
+
+    {workforceTab === 'assign' && <>
+      {workflow.permissions.allocate && !baselines.length && <div className="next-step">
+        <strong>Step 1 needed in Planning: Approve the project schedule first</strong>
+        <p>Workers can only be booked once the project schedule has been locked into an approved version.</p>
+        {openBaseline && <button type="button" onClick={openBaseline}><Icon name="arrowRight" />Approve project schedule</button>}
+      </div>}
+      {workflow.permissions.allocate && baselines.length > 0 && !approvedActivity && <div className="next-step">
+        <strong>This new activity is still in draft</strong>
+        <p>Approve a new project schedule version containing this activity before assigning workers.</p>
+        {openBaseline && <button type="button" onClick={openBaseline}><Icon name="arrowRight" />Approve project schedule</button>}
+      </div>}
+      {workflow.permissions.allocate && approvedActivity?.isMilestone && <div className="next-step">
+        <strong>Checkpoint milestone</strong><p>Milestones mark a single completion date and do not take worker hours.</p>
+      </div>}
+      {workflow.permissions.allocate && task.status !== 'WORKING' && <div className="next-step">
+        <strong>This activity is inactive</strong><p>Reactivate it in Planning before assigning workers.</p>
+      </div>}
+      {workflow.permissions.allocate && canAllocateToTask && !workers.length && <div className="next-step">
+        <strong>No workers in directory</strong><p>Ask an administrator to add workers in Setup before assigning hours.</p>
+      </div>}
+
+      {workflow.permissions.allocate && canAllocateToTask && workers.length > 0 && <div className="setup-tool-card">
+        <h4>Assign a worker</h4>
+        <p className="explanation">
+          <strong>Required skill:</strong> {requiredSkills.join(', ') || 'Any'} · <strong>Approved dates:</strong> {readableDay(approvedActivity.startDate)} to {readableDay(approvedActivity.finishDate)}
+        </p>
+
+        {!skilledWorkers.length && <StatusBanner kind="info"
+          message={`No worker in the directory holds the required skill (${requiredSkills.join(', ')}). Ask an administrator to add a worker with this skill in Setup, or adjust required skills in Planning.`} />}
+
+        <ActionForm button="Assign worker" icon="userPlus" busy={busy}
+          submitDisabled={!selectedOption?.eligible || exceedsCapacity || !Number(newHours) || Number(newHours) <= 0}
+          onSave={async () => {
+            const created = await mutate('/allocations', 'POST', {
+              workerId: newWorkerId,
+              taskId: task.sharedId ?? task.id,
+              workDate: newWorkDate,
+              hours: Number(newHours)
+            })
+            setNewWorkerId('')
+            setNewHours('')
             setOptionsRetry(n => n + 1)
-          }} />
-      </td></tr>}
-      </Fragment>})}</tbody>
-    </table></div> : <p className="empty-state">No workers assigned to this activity yet.</p>}
+            return created?.id ? `Worker assigned (allocation #${created.id}).` : 'Worker assigned.'
+          }}>
 
-    {workflow.permissions.allocate && allocationHistory.length > 0 && <details className="action-panel">
-      <summary>Allocation history ({allocationHistory.length})</summary>
-      <div className="report-table-wrap"><table className="stack-mobile">
-        <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Date &amp; hours</th><th scope="col">Status</th><th scope="col">Audit detail</th></tr></thead>
-        <tbody>{allocationHistory.map(row => {
-          const replacementId = replacedByMap.get(row.id)
-          return <tr key={row.id}>
-          <th scope="row" className="nowrap">Allocation #{row.id}</th>
-          <td data-label="Worker">{row.worker.label} ({row.worker.sharedId})</td>
-          <td data-label="Date & hours" className="nowrap">{day(row.workDate)} · {row.allocatedHours} h</td>
-          <td data-label="Status"><StatusBadge tone={row.status === 'APPROVED' ? 'ok' : row.status === 'CANCELLED' ? 'danger' : 'muted'}>{formatStatusLabel(row.status)}</StatusBadge></td>
-          <td data-label="Audit detail">
-            <ExpandableText text={[
-              row.replacesId ? `Replaces #${row.replacesId}` : '',
-              replacementId ? `Replaced by #${replacementId}` : '',
-              row.reason ? `Reason: ${row.reason}` : '',
-              ...(row.events || []).map(event => `${formatStatusLabel(event.action)} by ${event.actor.loginLabel} on ${readableDay(event.occurredAt) || day(event.occurredAt)}${event.reason && event.reason !== row.reason ? ` (${event.reason})` : ''}`)
-            ].filter(Boolean).join(' · ')} fallback="Initial assignment" />
-          </td>
-        </tr>})}</tbody>
-      </table></div>
-    </details>}
-
-    {workflow.permissions.allocate && baselines.length > 0 && !approvedActivity && <div className="next-step">
-      <strong>This activity is not in the approved schedule</strong>
-      <p>Approve a new schedule version containing this activity before assigning workers.</p>
-      {openBaseline && <button type="button" onClick={openBaseline}>Review schedule for approval</button>}
-    </div>}
-    {workflow.permissions.allocate && approvedActivity?.isMilestone && <div className="next-step">
-      <strong>This activity is a milestone</strong><p>Milestones have no worker hours to assign.</p>
-    </div>}
-    {workflow.permissions.allocate && task.status !== 'WORKING' && <div className="next-step">
-      <strong>This activity is inactive</strong><p>Reactivate it in Planning before assigning workers.</p>
-    </div>}
-    {workflow.permissions.allocate && canAllocateToTask && !workers.length && <div className="next-step">
-      <strong>No workers available to select</strong><p>Add workers to the system before assigning them to this activity.</p>
-    </div>}
-    {workflow.permissions.allocate && canAllocateToTask && workers.length > 0 && <div className="allocation-form">
-      <h4>Assign a worker</h4>
-      <p><strong>Required skills:</strong> {requiredSkills.join(', ') || 'None'} · <strong>Approved dates:</strong> {readableDay(approvedActivity.startDate)} to {readableDay(approvedActivity.finishDate)}.</p>
-
-      {!skilledWorkers.length && <StatusBanner kind="info"
-        message={`No worker in the directory holds the required skill (${requiredSkills.join(', ')}). Update worker skills in Setup or revise required skills in Planning.`} />}
-
-      <ActionForm button="Assign worker" icon="userPlus" busy={busy}
-        submitDisabled={!selectedOption?.eligible || exceedsCapacity || !Number(newHours) || Number(newHours) <= 0}
-        onSave={async () => {
-          const created = await mutate('/allocations', 'POST', {
-            workerId: newWorkerId,
-            taskId: task.sharedId ?? task.id,
-            workDate: newWorkDate,
-            hours: Number(newHours)
-          })
-          setNewWorkerId('')
-          setNewWorkDate('')
-          setNewHours('')
-          setOptions(null)
-          return created?.id ? `Worker assigned (allocation #${created.id}).` : 'Worker assigned.'
-        }}>
-        {approvedDates.length > 0 && <div className="approved-date-strip" role="group" aria-label="Choose an approved work date">
-          <span className="field-label">Approved schedule dates</span>
-          <div className="worker-pills">
-            {approvedDates.map(d => {
-              const declaredCount = skilledWorkers.filter(w => (w.availability || []).some(slot => day(slot.workDate) === d && Number(slot.availableHours) > 0)).length
-              const isSelected = newWorkDate === d
-              return <button key={d} type="button" className={`date-pill${isSelected ? ' is-selected' : ''}`} aria-pressed={isSelected}
-                onClick={() => {
-                  if (d !== newWorkDate) {
-                    setNewWorkDate(d)
-                    setNewWorkerId('')
-                    setPreferredWorkerId('')
-                    setNewHours('')
-                    setOptions(null)
-                    setOptionsError('')
-                  }
-                }}>
-                <Icon name="calendar" />{readableDay(d)}{declaredCount ? ` (${declaredCount})` : ''}
-              </button>
-            })}
-          </div>
-        </div>}
-        <label>Work date<input name="workDate" type="date" value={newWorkDate}
-          min={approvedStart}
-          max={approvedFinish}
-          onClick={event => event.currentTarget.showPicker?.()}
-          onChange={event => {
-            const nextDate = event.target.value
-            if (nextDate !== newWorkDate) {
-              setNewWorkDate(nextDate)
-              setNewWorkerId('')
-              setPreferredWorkerId('')
-              setNewHours('')
-              setOptions(null)
-              setOptionsError('')
-            }
-          }} required /></label>
-        {newWorkDate && <div className="allocation-check">
-          <div aria-live="polite" className="explanation">
-            {optionsLoading && !optionsError && <div className="inline-loading"><Spinner /><span>Checking worker skills and availability for {readableDay(newWorkDate)}...</span></div>}
-            {!optionsLoading && options && <span>Eligibility checked for {readableDay(newWorkDate)}: {eligibleOptions.length} eligible worker(s).</span>}
-          </div>
-          {optionsLoading && !optionsError && <SkeletonLines count={2} label="Checking worker availability" />}
-          {optionsError && <StatusBanner kind="error" message={optionsError} actionLabel="Retry" onAction={() => setOptionsRetry(n => n + 1)} />}
-          {options && !optionsLoading && eligibleOptions.length > 0 && <div className="report-table-wrap"><table className="stack-mobile">
-            <thead><tr><th scope="col">Eligible worker</th><th scope="col">Available</th><th scope="col">Already allocated</th><th scope="col">Remaining</th><th scope="col">Select</th></tr></thead>
-            <tbody>{eligibleOptions.map(row => {
-              const isSelected = newWorkerId === row.workerId
-              const capped = row.capacityHours != null && row.availableHours != null && row.availableHours > row.capacityHours
-              return <tr key={row.workerId} className={isSelected ? 'row-selected' : undefined}>
-                <th scope="row">{row.label} ({row.workerId})</th>
-                <td data-label="Available" className="nowrap">
-                  {row.availableHours == null ? 'Not declared' : capped ? `${row.availableHours} h (${row.capacityHours} h cap)` : `${row.availableHours} h`}
-                </td>
-                <td data-label="Allocated" className="nowrap">
-                  {row.committedHours} h{row.taskCommittedHours > 0 ? ` (${row.taskCommittedHours} h here)` : ''}
-                </td>
-                <td data-label="Remaining" className="nowrap">{row.remainingHours == null ? '0 h' : `${row.remainingHours} h`}</td>
-                <td data-label="Select">
-                  <button type="button" aria-pressed={isSelected} onClick={() => setNewWorkerId(row.workerId)}>
-                    {isSelected && <Icon name="check" />}{isSelected ? 'Selected' : 'Choose'}
+          <div className="guided-step-box">
+            <span className="step-kicker">Step 1 · Pick an approved work date</span>
+            {approvedDates.length > 0 && <div className="approved-date-strip" role="group" aria-label="Choose an approved work date">
+              <div className="worker-pills">
+                {approvedDates.map(d => {
+                  const declaredCount = skilledWorkers.filter(w => (w.availability || []).some(slot => day(slot.workDate) === d && Number(slot.availableHours) > 0)).length
+                  const isSelected = newWorkDate === d
+                  return <button key={d} type="button" className={`date-pill${isSelected ? ' is-selected' : ''}`} aria-pressed={isSelected}
+                    onClick={() => {
+                      if (d !== newWorkDate) {
+                        setNewWorkDate(d)
+                        setNewWorkerId('')
+                        setPreferredWorkerId('')
+                        setNewHours('')
+                        setOptions(null)
+                        setOptionsError('')
+                      }
+                    }}>
+                    <Icon name="calendar" />{readableDay(d)}{declaredCount ? ` (${declaredCount} ready)` : ''}
                   </button>
-                </td>
-              </tr>
-            })}</tbody>
-          </table></div>}
-          {options && !optionsLoading && !eligibleOptions.length && <StatusBanner kind="info" message="No worker can be assigned on this date. See each reason below, or choose another date." />}
-          {ineligibleOptions.length > 0 && (eligibleOptions.length > 0 ? <details className="eligibility-exclusions">
-            <summary>Why {ineligibleOptions.length} other worker{ineligibleOptions.length === 1 ? '' : 's'} cannot be selected</summary>
-            <ul>{ineligibleOptions.map(row => {
-              const canDeclareHere = !row.flags.includes('SKILL_MISMATCH') && row.flags.includes('AVAILABILITY_UNKNOWN')
-              return <li key={row.workerId}>
-                <strong>{row.label} ({row.workerId}):</strong> {describeWorkerFlags(row)}
-                {canDeclareHere && <> · <button type="button" className="text-button" onClick={() => openAvailabilityFor(row.workerId, newWorkDate)}>Set worker availability</button></>}
-              </li>
-            })}</ul>
-          </details> : <div className="eligibility-exclusions"><strong>Why workers are unavailable</strong>
-            <ul>{ineligibleOptions.map(row => {
-              const canDeclareHere = !row.flags.includes('SKILL_MISMATCH') && row.flags.includes('AVAILABILITY_UNKNOWN')
-              return <li key={row.workerId}>
-                <strong>{row.label} ({row.workerId}):</strong> {describeWorkerFlags(row)}
-                {canDeclareHere && <> · <button type="button" className="text-button" onClick={() => openAvailabilityFor(row.workerId, newWorkDate)}>Declare availability</button></>}
-              </li>
-            })}</ul>
-            {ineligibleOptions.some(row => row.flags.includes('AVAILABILITY_UNKNOWN')) &&
-              <button type="button" onClick={() => {
-                const candidate = ineligibleOptions.find(row => !row.flags.includes('SKILL_MISMATCH') && row.flags.includes('AVAILABILITY_UNKNOWN')) ||
-                  ineligibleOptions.find(row => row.flags.includes('AVAILABILITY_UNKNOWN'))
+                })}
+              </div>
+            </div>}
+            <label>Work date<input name="workDate" type="date" value={newWorkDate}
+              min={approvedStart}
+              max={approvedFinish}
+              onClick={event => event.currentTarget.showPicker?.()}
+              onChange={event => {
+                const nextDate = event.target.value
+                if (nextDate !== newWorkDate) {
+                  setNewWorkDate(nextDate)
+                  setNewWorkerId('')
+                  setPreferredWorkerId('')
+                  setNewHours('')
+                  setOptions(null)
+                  setOptionsError('')
+                }
+              }} required /></label>
+          </div>
+
+          {newWorkDate && <div className="guided-step-box">
+            <span className="step-kicker">Step 2 · Choose an available worker for {readableDay(newWorkDate)}</span>
+            <div aria-live="polite" className="explanation">
+              {optionsLoading && !optionsError && <div className="inline-loading"><Spinner /><span>Checking worker skills and availability...</span></div>}
+              {!optionsLoading && options && <span>{eligibleOptions.length} worker{eligibleOptions.length === 1 ? ' is' : 's are'} ready to book on {readableDay(newWorkDate)}.</span>}
+            </div>
+            {optionsLoading && !optionsError && <SkeletonLines count={2} label="Checking worker availability" />}
+            {optionsError && <StatusBanner kind="error" message={optionsError} actionLabel="Retry" onAction={() => setOptionsRetry(n => n + 1)} />}
+
+            {options && !optionsLoading && eligibleOptions.length > 0 && <div className="report-table-wrap"><table className="stack-mobile">
+              <thead><tr><th scope="col">Eligible worker</th><th scope="col">Shift hours</th><th scope="col">Already booked</th><th scope="col">Remaining</th><th scope="col">Select</th></tr></thead>
+              <tbody>{eligibleOptions.map(row => {
+                const isSelected = newWorkerId === row.workerId
+                const capped = row.capacityHours != null && row.availableHours != null && row.availableHours > row.capacityHours
+                return <tr key={row.workerId} className={isSelected ? 'row-selected' : undefined}>
+                  <th scope="row">{row.label} ({row.workerId})</th>
+                  <td data-label="Shift hours" className="nowrap">
+                    {row.availableHours == null ? 'Not declared' : capped ? `${row.availableHours} h (${row.capacityHours} h cap)` : `${row.availableHours} h`}
+                  </td>
+                  <td data-label="Booked" className="nowrap">
+                    {row.committedHours} h{row.taskCommittedHours > 0 ? ` (${row.taskCommittedHours} h here)` : ''}
+                  </td>
+                  <td data-label="Remaining" className="nowrap"><strong>{row.remainingHours == null ? '0 h' : `${row.remainingHours} h`}</strong></td>
+                  <td data-label="Select">
+                    <button type="button" aria-pressed={isSelected} onClick={() => {
+                      setNewWorkerId(row.workerId)
+                      if (!newHours && row.remainingHours > 0) setNewHours(String(Math.min(8, row.remainingHours)))
+                    }}>
+                      {isSelected && <Icon name="check" />}{isSelected ? 'Selected' : 'Choose'}
+                    </button>
+                  </td>
+                </tr>
+              })}</tbody>
+            </table></div>}
+
+            {options && !optionsLoading && !eligibleOptions.length && <StatusBanner kind="info"
+              message="No worker has declared shift hours and matching skills on this date yet. Set shift hours for a skilled worker below, or pick another date."
+              actionLabel={ineligibleOptions.some(r => !r.flags.includes('SKILL_MISMATCH') && r.flags.includes('AVAILABILITY_UNKNOWN')) ? 'Set worker availability' : undefined}
+              onAction={() => {
+                const candidate = ineligibleOptions.find(row => !row.flags.includes('SKILL_MISMATCH') && row.flags.includes('AVAILABILITY_UNKNOWN'))
                 openAvailabilityFor(candidate?.workerId, newWorkDate)
-              }}>Set worker availability</button>}
-          </div>)}
-        </div>}
-        {selectedOption && <label>Hours to assign<input name="hours" type="number" min="0.01" step="0.01" value={newHours}
-          aria-invalid={exceedsCapacity || undefined} aria-describedby="allocation-hours-guidance"
-          onChange={event => setNewHours(event.target.value)} required />
-          <span id="allocation-hours-guidance" className={exceedsCapacity ? 'field-error' : 'field-hint'}>
-            {exceedsCapacity
-              ? `Enter no more than ${selectedOption.remainingHours} hours. ${newHours} hours exceeds the remaining capacity.`
-              : `${selectedOption.label} has ${selectedOption.remainingHours} hours remaining on ${readableDay(newWorkDate)}.`}
-          </span>
-        </label>}
-        {allocationGuidance && <p className="form-guidance" role="status">{allocationGuidance}</p>}
-      </ActionForm>
-    </div>}
+              }} />}
 
-    {workflow.permissions.allocate && !baselines.length && <div className="next-step">
-      <strong>Approve the schedule first</strong>
-      <p>A project manager must approve a schedule containing this activity before assigning workers.</p>
-      {openBaseline && <button type="button" onClick={openBaseline}><Icon name="arrowRight" />Review schedule for approval</button>}
-    </div>}
+            {ineligibleOptions.length > 0 && <details className="eligibility-exclusions" open={!eligibleOptions.length}>
+              <summary>{eligibleOptions.length ? `Other workers not available on this date (${ineligibleOptions.length})` : `Why workers are unavailable (${ineligibleOptions.length})`}</summary>
+              <ul>{ineligibleOptions.map(row => {
+                const canDeclareHere = !row.flags.includes('SKILL_MISMATCH') && row.flags.includes('AVAILABILITY_UNKNOWN')
+                return <li key={row.workerId}>
+                  <strong>{row.label} ({row.workerId}):</strong> {describeWorkerFlags(row)}
+                  {canDeclareHere && <> · <button type="button" className="text-button" onClick={() => openAvailabilityFor(row.workerId, newWorkDate)}>Set availability for {row.label}</button></>}
+                </li>
+              })}</ul>
+            </details>}
+          </div>}
 
-    {workflow.permissions.allocate && workers.length > 0 && <details ref={availabilityRef} className="action-panel">
-      <summary>Update worker availability</summary>
-      <p>Declare how many hours a worker can work on a single date or across a date range (capped by their daily capacity; undeclared dates cannot be allocated).</p>
+          {selectedOption && <div className="guided-step-box">
+            <span className="step-kicker">Step 3 · Confirm hours for {selectedOption.label}</span>
+            <label>Hours to assign<input name="hours" type="number" min="0.01" step="0.01" value={newHours}
+              aria-invalid={exceedsCapacity || undefined} aria-describedby="allocation-hours-guidance"
+              onChange={event => setNewHours(event.target.value)} required />
+              <span id="allocation-hours-guidance" className={exceedsCapacity ? 'field-error' : 'field-hint'}>
+                {exceedsCapacity
+                  ? `Enter no more than ${selectedOption.remainingHours} hours. ${newHours} hours exceeds remaining capacity.`
+                  : `${selectedOption.label} has ${selectedOption.remainingHours} hours remaining on ${readableDay(newWorkDate)}.`}
+              </span>
+            </label>
+          </div>}
+
+          {allocationGuidance && <p className="form-guidance" role="status">{allocationGuidance}</p>}
+        </ActionForm>
+      </div>}
+
+      <div className="sub-section-block">
+        <h3>Assigned workers on this activity ({allocations.length}{totalAssignedHours ? ` · ${totalAssignedHours} h total` : ''})</h3>
+        {allocations.length ? <div className="report-table-wrap"><table className="stack-mobile">
+          <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Work date</th><th scope="col">Hours</th>{workflow.permissions.allocate && <th scope="col">Status</th>}{workflow.permissions.allocate && <th scope="col">Actions</th>}</tr></thead>
+          <tbody>{allocations.map(row => {
+            const editorId = `allocation-editor-${row.id}`
+            const editorOpen = editingAllocationId === row.id
+            const linkedUpdate = updates.find(update => update.allocationId === row.id &&
+              (update.status === 'SUBMITTED' || (update.status === 'APPROVED' && update.isCurrent)))
+            const rowFlags = row.flags || []
+            return <Fragment key={row.id}><tr>
+              <th scope="row" className="nowrap">Allocation #{row.id}</th>
+              <td data-label="Worker">{row.worker.label} ({row.worker.sharedId})</td>
+              <td data-label="Work date" className="nowrap">{day(row.workDate)}</td>
+              <td data-label="Hours" className="nowrap">{row.allocatedHours} h</td>
+              {workflow.permissions.allocate && <td data-label="Status">
+                <div className="badge-group">
+                  {rowFlags.length === 0 && !linkedUpdate && <StatusBadge tone="ok">Active</StatusBadge>}
+                  {rowFlags.map(flag => <StatusBadge key={flag} tone="danger">{ROW_FLAG_LABELS[flag] || flag}</StatusBadge>)}
+                  {linkedUpdate && <StatusBadge tone={linkedUpdate.status === 'SUBMITTED' ? 'warn' : 'brand'}>
+                    Update #{linkedUpdate.id} ({formatStatusLabel(linkedUpdate.status).toLowerCase()})
+                  </StatusBadge>}
+                </div>
+              </td>}
+              {workflow.permissions.allocate && <td data-label="Actions"><TableDetailToggle open={editorOpen} controls={editorId} onClick={() => setEditingAllocationId(editorOpen ? null : row.id)}>Edit or cancel</TableDetailToggle></td>}
+            </tr>
+            {workflow.permissions.allocate && editorOpen && <tr className="table-detail-row"><td colSpan="6">
+              <AllocationEditorPanel
+                row={row}
+                task={task}
+                workers={workers}
+                approvedActivity={approvedActivity}
+                canAllocateToTask={canAllocateToTask}
+                linkedUpdate={linkedUpdate}
+                busy={busy}
+                mutate={mutate}
+                token={token}
+                openSite={openSite}
+                optionsVersion={optionsRetry}
+                onDeclareAvailability={openAvailabilityFor}
+                onCompleted={notice => {
+                  setEditingAllocationId(null)
+                  setAllocationNotice(notice)
+                  setOptionsRetry(n => n + 1)
+                }} />
+            </td></tr>}
+            </Fragment>})}</tbody>
+        </table></div> : <p className="empty-state">No workers assigned to this activity yet.</p>}
+      </div>
+    </>}
+
+    {workforceTab === 'availability' && workflow.permissions.allocate && workers.length > 0 && <div className="setup-tool-card">
+      <h4>Set worker shift availability</h4>
+      <p className="explanation">Declare when a worker is available to work before booking them onto an activity (single day or Monday-to-Friday range).</p>
       <div className="site-report-choice" role="group" aria-label="Availability entry mode">
         <button type="button" aria-pressed={availMode === 'single'} onClick={() => setAvailMode('single')}>Single date</button>
         <button type="button" aria-pressed={availMode === 'range'} onClick={() => {
@@ -498,9 +504,11 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
             setPreferredWorkerId(availWorkerId)
           }
           setOptionsRetry(n => n + 1)
-          return result.affected
-            ? `Updated ${result.updatedCount} day(s), flagging ${result.impactedAllocations.length} over-capacity allocation(s): ${result.impactedAllocations.map(row => `#${row.allocationId} (${row.projectId ? `${row.projectId} · ` : ''}${row.taskId} on ${readableDay(row.workDate)})`).join(', ')}.`
-            : `Availability saved for ${selectedAvailWorker?.label || result.workerId} across ${result.updatedCount} day(s) (${result.capacityHours} h/day allocatable).`
+          setAllocationNotice(result.affected
+            ? `Updated ${result.updatedCount} day(s), flagging ${result.impactedAllocations.length} over-capacity allocation(s).`
+            : `Availability saved for ${selectedAvailWorker?.label || result.workerId} across ${result.updatedCount} day(s) (${result.capacityHours} h/day).`)
+          if (newWorkDate) setWorkforceTab('assign')
+          return 'Availability saved.'
         }
         const result = await mutate(`/projects/${projectRef}/workers/${availWorkerId}/availability/${availDate}`, 'PATCH', {
           availableHours: Number(availHours),
@@ -509,11 +517,16 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
         setAvailReason('')
         if (availDate === newWorkDate && Number(availHours) > 0) {
           setPreferredWorkerId(availWorkerId)
+        } else if (!newWorkDate && Number(availHours) > 0 && availDate >= approvedStart && availDate <= approvedFinish) {
+          setNewWorkDate(availDate)
+          setPreferredWorkerId(availWorkerId)
         }
         setOptionsRetry(n => n + 1)
-        return result.affected
-          ? `${result.allocatedHours} assigned hours now exceed ${result.capacityHours} available hours on ${readableDay(result.workDate)}. Review ${result.impactedAllocations.map(row => `allocation #${row.allocationId} (${row.projectId ? `${row.projectId} · ` : ''}${row.taskId})`).join(', ')}.`
-          : `Availability saved for ${selectedAvailWorker?.label || result.workerId} on ${readableDay(result.workDate)} (${result.capacityHours} h allocatable).`
+        setAllocationNotice(result.affected
+          ? `${result.allocatedHours} assigned hours now exceed ${result.capacityHours} available hours on ${readableDay(result.workDate)}.`
+          : `Availability saved for ${selectedAvailWorker?.label || result.workerId} on ${readableDay(result.workDate)} (${result.capacityHours} h available).`)
+        setWorkforceTab('assign')
+        return 'Availability saved.'
       }}>
         <label>Worker<select name="workerId" value={availWorkerId} onChange={event => {
           const nextId = event.target.value
@@ -540,7 +553,7 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
               if (declared) setAvailHours(String(declared.availableHours))
             }} required /></label>
           {approvedDates.length > 0 && <div className="approved-date-strip" role="group" aria-label="Quick-fill availability date from approved schedule">
-            <span className="field-hint">Activity approved dates:</span>
+            <span className="field-hint">Quick-pick from this activity&apos;s dates:</span>
             <div className="worker-pills">
               {approvedDates.map(d => <button key={d} type="button" className={`date-pill${availDate === d ? ' is-selected' : ''}`}
                 aria-pressed={availDate === d}
@@ -572,8 +585,31 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline, openSit
           {selectedAvailWorker && Number(availHours) > Number(selectedAvailWorker.dailyCapacityHours) &&
             <span className="field-hint">Single-day allocation capacity will be capped at {selectedAvailWorker.dailyCapacityHours} hours.</span>}
         </label>
-        <label>Reason for change<input name="reason" value={availReason} onChange={event => setAvailReason(event.target.value)} required /></label>
+        <label>Reason / rota note<input name="reason" value={availReason} placeholder="e.g. Confirmed weekday site shift" onChange={event => setAvailReason(event.target.value)} required /></label>
       </ActionForm>
-    </details>}
+    </div>}
+
+    {workforceTab === 'history' && workflow.permissions.allocate && allocationHistory.length > 0 && <div className="sub-section-block">
+      <h4>Allocation audit history ({allocationHistory.length})</h4>
+      <div className="report-table-wrap"><table className="stack-mobile">
+        <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Date &amp; hours</th><th scope="col">Status</th><th scope="col">Audit detail</th></tr></thead>
+        <tbody>{allocationHistory.map(row => {
+          const replacementId = replacedByMap.get(row.id)
+          return <tr key={row.id}>
+            <th scope="row" className="nowrap">Allocation #{row.id}</th>
+            <td data-label="Worker">{row.worker.label} ({row.worker.sharedId})</td>
+            <td data-label="Date & hours" className="nowrap">{day(row.workDate)} · {row.allocatedHours} h</td>
+            <td data-label="Status"><StatusBadge tone={row.status === 'APPROVED' ? 'ok' : row.status === 'CANCELLED' ? 'danger' : 'muted'}>{formatStatusLabel(row.status)}</StatusBadge></td>
+            <td data-label="Audit detail">
+              <ExpandableText text={[
+                row.replacesId ? `Replaces #${row.replacesId}` : '',
+                replacementId ? `Replaced by #${replacementId}` : '',
+                row.reason ? `Reason: ${row.reason}` : '',
+                ...(row.events || []).map(event => `${formatStatusLabel(event.action)} by ${event.actor.loginLabel} on ${readableDay(event.occurredAt) || day(event.occurredAt)}${event.reason && event.reason !== row.reason ? ` (${event.reason})` : ''}`)
+              ].filter(Boolean).join(' · ')} fallback="Initial assignment" />
+            </td>
+          </tr>})}</tbody>
+      </table></div>
+    </div>}
   </section>
 }
