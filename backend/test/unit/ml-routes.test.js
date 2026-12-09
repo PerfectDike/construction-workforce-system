@@ -26,8 +26,8 @@ test('requires authentication for both routes', async () => {
   expect((await request(app).post('/api/projects/P001/ml/estimate').send(input)).status).toBe(401)
 })
 
-test('rejects viewer, site officer, non-members and inactive accounts', async () => {
-  for (const role of ['VIEWER', 'SITE_OFFICER']) {
+test('rejects admin, viewer, site officer, non-members and inactive accounts', async () => {
+  for (const role of ['ADMIN', 'VIEWER', 'SITE_OFFICER']) {
     prisma.user.findUnique.mockResolvedValue({ accountStatus: 'ACTIVE', role: { name: role } })
     prisma.projectMembership.findUnique.mockResolvedValue({ roleName: role })
     expect((await request(app).get('/api/ml/study-summary').set('Authorization', auth(role))).status).toBe(403)
@@ -40,20 +40,18 @@ test('rejects viewer, site officer, non-members and inactive accounts', async ()
   expect((await request(app).get('/api/ml/study-summary').set('Authorization', auth())).status).toBe(403)
 })
 
-test('admin and project manager can read summary and estimate by shared or numeric project ID', async () => {
-  for (const role of ['ADMIN', 'PROJECT_MANAGER']) {
-    prisma.user.findUnique.mockResolvedValue({ accountStatus: 'ACTIVE', role: { name: role } })
-    prisma.projectMembership.findUnique.mockResolvedValue({ roleName: role })
-    expect((await request(app).get('/api/ml/study-summary').set('Authorization', auth(role))).status).toBe(200)
-    for (const id of ['P001', '1']) {
-      const result = await request(app).post(`/api/projects/${id}/ml/estimate`).set('Authorization', auth(role)).send(input)
-      expect(result.status).toBe(200)
-      expect(result.body.operationalUse).toBe(false)
-      expect(result.headers['cache-control']).toBe('no-store')
-    }
+test('project manager can read summary and estimate by shared or numeric project ID', async () => {
+  prisma.user.findUnique.mockResolvedValue({ accountStatus: 'ACTIVE', role: { name: 'PROJECT_MANAGER' } })
+  prisma.projectMembership.findUnique.mockResolvedValue({ roleName: 'PROJECT_MANAGER' })
+  expect((await request(app).get('/api/ml/study-summary').set('Authorization', auth('PROJECT_MANAGER'))).status).toBe(200)
+  for (const id of ['P001', '1']) {
+    const result = await request(app).post(`/api/projects/${id}/ml/estimate`).set('Authorization', auth('PROJECT_MANAGER')).send(input)
+    expect(result.status).toBe(200)
+    expect(result.body.operationalUse).toBe(false)
+    expect(result.headers['cache-control']).toBe('no-store')
   }
   expect(prisma.project.findUnique.mock.calls.map(([arg]) => arg.where)).toEqual([
-    { sharedId: 'P001' }, { id: 1 }, { sharedId: 'P001' }, { id: 1 }
+    { sharedId: 'P001' }, { id: 1 }
   ])
 })
 

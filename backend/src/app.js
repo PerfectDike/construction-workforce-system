@@ -21,20 +21,48 @@ app.use(helmet({
   referrerPolicy: { policy: 'no-referrer' }
 }))
 
-const defaultOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173']
-const allowedOrigins = new Set((process.env.CORS_ORIGINS ||
-  (process.env.NODE_ENV === 'production' ? '' : defaultOrigins.join(',')))
-  .split(',').map(value => value.trim()).filter(Boolean))
-app.use(cors({
-  origin(origin, done) {
-    // Server-to-server and same-origin requests have no Origin header.
-    if (!origin || allowedOrigins.has(origin)) return done(null, true)
+const normalizeOrigin = value => String(value || '').trim().replace(/\/+$/, '')
+const localhostOrigin = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/
+
+function buildAllowedOrigins() {
+  const configured = (process.env.CORS_ORIGINS || '').split(',').map(normalizeOrigin).filter(Boolean)
+  const vercelHosts = [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ].filter(Boolean).map(host => normalizeOrigin(/^https?:\/\//.test(host) ? host : `https://${host}`))
+  return new Set([...configured, ...vercelHosts])
+}
+
+function isOriginPermitted(origin, req) {
+  if (!origin) return true
+  const normalized = normalizeOrigin(origin)
+  if (buildAllowedOrigins().has(normalized)) return true
+  if (process.env.NODE_ENV !== 'production' && localhostOrigin.test(normalized)) return true
+  try {
+    const originHost = new URL(normalized).host.toLowerCase()
+    const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0].trim().toLowerCase()
+    if (requestHost && originHost === requestHost) return true
+  } catch (_) {
+    return false
+  }
+  return false
+}
+
+app.use(cors((req, done) => {
+  const origin = req.headers.origin
+  // Allow same-origin requests, configured origins, and non-production localhost ports.
+  if (!isOriginPermitted(origin, req)) {
     return done(Object.assign(new Error('Origin is not allowed'), { status: 403, code: 'CORS_DENIED' }))
-  },
-  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Authorization', 'Content-Type'],
-  credentials: false,
-  maxAge: 600
+  }
+  return done(null, {
+    origin: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    credentials: false,
+    maxAge: 600
+  })
 }))
 app.use(express.json({ limit: '100kb' }))
 

@@ -1,15 +1,21 @@
 import React, { Fragment, useEffect, useState } from 'react'
 import { call, formatRoleLabel } from '../api.js'
-import { ActionForm, ExpandableText, PaginationBar, StatusBadge, StatusBanner, TableDetailToggle, TableSkeleton, usePagination } from './UiPrimitives.jsx'
+import { ActionForm, ExpandableText, Icon, PaginationBar, StatusBadge, StatusBanner, TableDetailToggle, TableSkeleton, usePagination } from './UiPrimitives.jsx'
 
-export function AdminSetup({ token, projects = [], onProjectCreated }) {
+export function AdminSetup({ token, projects = [], selectedProjectId = '', onProjectCreated, onOpenOverview }) {
   const [skills, setSkills] = useState([])
   const [workers, setWorkers] = useState([])
   const [accounts, setAccounts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [tempCredentialNotice, setTempCredentialNotice] = useState('')
+  const [tempCredential, setTempCredential] = useState(null)
+  const [copiedNotice, setCopiedNotice] = useState(false)
   const [editingWorkerId, setEditingWorkerId] = useState('')
+  const [activeTool, setActiveTool] = useState('project')
+  const [createdProject, setCreatedProject] = useState(null)
+  const [memberProjectId, setMemberProjectId] = useState(selectedProjectId || projects[0]?.sharedId || '')
+  const [memberships, setMemberships] = useState([])
+  const [membersLoading, setMembersLoading] = useState(false)
 
   const refresh = async () => {
     setLoading(true)
@@ -32,61 +38,151 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
 
   useEffect(() => { refresh() }, [token])
 
+  useEffect(() => {
+    if (!memberProjectId && projects.length) setMemberProjectId(selectedProjectId || projects[0].sharedId)
+  }, [projects, selectedProjectId, memberProjectId])
+
+  const loadMemberships = async targetId => {
+    if (!targetId) { setMemberships([]); return }
+    setMembersLoading(true)
+    try {
+      const res = await call(`/projects/${encodeURIComponent(targetId)}/memberships`, { token })
+      setMemberships(res.memberships)
+    } catch {
+      setMemberships([])
+    } finally {
+      setMembersLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (activeTool === 'team' && memberProjectId) loadMemberships(memberProjectId)
+  }, [activeTool, memberProjectId, token])
+
+  const copyPassword = async () => {
+    if (!tempCredential?.password || !navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText(tempCredential.password)
+      setCopiedNotice(true)
+      setTimeout(() => setCopiedNotice(false), 2500)
+    } catch {}
+  }
+
   const workerPager = usePagination(workers, 25)
   const accountPager = usePagination(accounts, 25)
 
   return <section>
     <p className="eyebrow">Administrator</p>
     <h2>Project, worker &amp; account setup</h2>
-    <p>Create projects, skills, workers, and user accounts (IDs are assigned automatically).</p>
+    <p>Create projects, trade skills, workers, and project accounts. Public IDs (such as P005 or W013) are assigned automatically.</p>
     {error && <StatusBanner kind="error" message={error} actionLabel="Retry" onAction={refresh} />}
-    {tempCredentialNotice && <StatusBanner kind="success" message={tempCredentialNotice} onDismiss={() => setTempCredentialNotice('')} />}
+    {tempCredential && <StatusBanner kind="success"
+      message={`Temporary password for ${tempCredential.loginLabel}: ${tempCredential.password}${copiedNotice ? ' (copied to clipboard)' : ''}`}
+      actionLabel={navigator.clipboard ? (copiedNotice ? 'Copied' : 'Copy password') : undefined}
+      onAction={navigator.clipboard ? copyPassword : undefined}
+      onDismiss={() => { setTempCredential(null); setCopiedNotice(false) }} />}
 
-    <details className="action-panel"><summary>Create project</summary>
+    <div className="site-report-choice" role="group" aria-label="Setup actions">
+      {[
+        ['project', 'Create project'],
+        ['worker', 'Add worker'],
+        ['skill', 'Add skill'],
+        ['account', 'Create account'],
+        ['team', 'Assign project roles']
+      ].map(([key, label]) => (
+        <button key={key} type="button" aria-pressed={activeTool === key} onClick={() => setActiveTool(key)}>
+          {label}
+        </button>
+      ))}
+    </div>
+
+    {activeTool === 'project' && <div className="setup-tool-card">
+      <h3>Create a new project</h3>
+      <p className="explanation">Optionally select existing team accounts below so managers and site officers can open the project immediately.</p>
       <ActionForm button="Create project" icon="plus" resetOnSuccess onSave={async values => {
         const project = await call('/setup/projects', {
           token, method: 'POST', data: { name: values.get('name'), description: values.get('description') }
         })
+        const assignments = accounts
+          .map(account => ({ userId: account.id, roleName: values.get(`memberRole_${account.id}`) }))
+          .filter(item => item.roleName && ['PROJECT_MANAGER', 'SITE_OFFICER', 'VIEWER'].includes(item.roleName))
+        for (const item of assignments) {
+          await call(`/projects/${encodeURIComponent(project.sharedId)}/memberships/${item.userId}`, {
+            token, method: 'PUT', data: { roleName: item.roleName }
+          })
+        }
         onProjectCreated(project)
-        return `${project.sharedId} created. Add activities and assign project roles next.`
+        setMemberProjectId(project.sharedId)
+        setCreatedProject(project)
+        return `${project.sharedId} · ${project.name} created${assignments.length ? ` with ${assignments.length} assigned team member(s)` : ''}.`
       }}>
-        <label>Project name<input name="name" maxLength="160" required /></label>
-        <label>Description <span className="field-hint">(optional)</span><textarea name="description" maxLength="1000" /></label>
+        <label>Project name<input name="name" maxLength="160" placeholder="e.g. Elm Park Health Clinic Refurbishment" required /></label>
+        <label>Description <span className="field-hint">(optional)</span><textarea name="description" maxLength="1000" placeholder="Scope of works, building area, or contract notes" /></label>
+        {accounts.length > 0 && <fieldset className="skills-fieldset">
+          <legend>Initial project team <span className="field-hint">(optional)</span></legend>
+          <div className="setup-team-grid">
+            {accounts.map(account => <label key={account.id} className="setup-team-row">
+              <span>{account.loginLabel} <small className="field-hint">({formatRoleLabel(account.roleName)})</small></span>
+              <select name={`memberRole_${account.id}`} defaultValue="">
+                <option value="">Do not assign</option>
+                <option value="PROJECT_MANAGER">Project manager</option>
+                <option value="SITE_OFFICER">Site officer</option>
+                <option value="VIEWER">Viewer</option>
+              </select>
+            </label>)}
+          </div>
+        </fieldset>}
       </ActionForm>
-    </details>
+      {createdProject && <div className="approval-result" role="status">
+        <strong>{createdProject.sharedId} · {createdProject.name} is ready</strong>
+        <button type="button" onClick={() => { setMemberProjectId(createdProject.sharedId); setActiveTool('team') }}>
+          Manage project roles
+        </button>
+        {onOpenOverview && <button type="button" onClick={() => onOpenOverview(createdProject.sharedId)}>
+          <Icon name="arrowRight" />View overview
+        </button>}
+      </div>}
+    </div>}
 
-    <details className="action-panel"><summary>Add a skill</summary>
-      <ActionForm button="Add skill" icon="plus" resetOnSuccess onSave={async values => {
-        const skill = await call('/setup/skills', { token, method: 'POST', data: { name: values.get('name') } })
-        await refresh()
-        return `${skill.name} is available for workers and activities.`
-      }}><label>Skill name<input name="name" maxLength="80" required /></label></ActionForm>
-    </details>
-
-    <details className="action-panel"><summary>Add a worker</summary>
+    {activeTool === 'worker' && <div className="setup-tool-card">
+      <h3>Add a worker</h3>
+      <p className="explanation">Create a worker profile with daily capacity and trade skills. Project managers declare dated availability in Workforce.</p>
       <ActionForm button="Create worker" icon="userPlus" resetOnSuccess onSave={async values => {
+        const chosenSkillIds = values.getAll('skillIds').map(Number)
+        if (!chosenSkillIds.length) throw new Error('Select at least one trade skill for the worker, or add a skill first.')
         const worker = await call('/setup/workers', {
           token, method: 'POST', data: {
             label: values.get('label'),
             dailyCapacityHours: Number(values.get('capacity')),
-            skillIds: values.getAll('skillIds').map(Number)
+            skillIds: chosenSkillIds
           }
         })
         await refresh()
         return `${worker.sharedId} · ${worker.label} created.`
       }}>
-        <label>Worker name<input name="label" maxLength="120" required /></label>
+        <label>Worker name<input name="label" maxLength="120" placeholder="e.g. Owen Gallagher" required /></label>
         <label>Daily capacity <span className="field-hint">(0.01 to 24 hours)</span><input name="capacity" type="number" min="0.01" max="24" step="0.01" defaultValue="8" required /></label>
-        <fieldset className="skills-fieldset"><legend>Skills</legend>
+        <fieldset className="skills-fieldset"><legend>Trade skills</legend>
           {skills.length ? <div className="checkbox-grid">
             {skills.map(skill => <label key={skill.id} className="checkbox-option"><input type="checkbox" name="skillIds" value={skill.id} /> <span>{skill.name}</span></label>)}
-          </div> : <p className="explanation">No skills configured yet.</p>}
+          </div> : <p className="explanation">No skills configured yet. Select &ldquo;Add skill&rdquo; above first.</p>}
         </fieldset>
       </ActionForm>
-    </details>
+    </div>}
 
-    <details className="action-panel"><summary>Create project account</summary>
-      <p className="explanation">Creates an active account and displays its temporary sign-in password once.</p>
+    {activeTool === 'skill' && <div className="setup-tool-card">
+      <h3>Add a trade skill</h3>
+      {skills.length > 0 && <p className="explanation">Current skills ({skills.length}): {skills.map(s => s.name).join(', ')}.</p>}
+      <ActionForm button="Add skill" icon="plus" resetOnSuccess onSave={async values => {
+        const skill = await call('/setup/skills', { token, method: 'POST', data: { name: values.get('name') } })
+        await refresh()
+        return `Skill "${skill.name}" is now available for workers and activities.`
+      }}><label>Skill name<input name="name" maxLength="80" placeholder="e.g. masonry" required /></label></ActionForm>
+    </div>}
+
+    {activeTool === 'account' && <div className="setup-tool-card">
+      <h3>Create project account</h3>
+      <p className="explanation">Creates an active demonstration account and displays its temporary sign-in password once above.</p>
       <ActionForm button="Create account" icon="userPlus" resetOnSuccess onSave={async values => {
         const created = await call('/setup/accounts', {
           token, method: 'POST', data: {
@@ -96,21 +192,71 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
           }
         })
         await refresh()
-        setTempCredentialNotice(`Temporary password for ${created.loginLabel}: ${created.temporaryPassword}`)
+        setTempCredential({ loginLabel: created.loginLabel, password: created.temporaryPassword })
+        setCopiedNotice(false)
         return `Created ${created.loginLabel} (${formatRoleLabel(created.roleName).toLowerCase()}). Copy the temporary password shown above.`
       }}>
-        <label>Account email <span className="field-hint">(@example.test)</span><input name="loginLabel" type="email" placeholder="officer.two@example.test" required /></label>
+        <label>Account email <span className="field-hint">(@example.test)</span><input name="loginLabel" type="email" placeholder="site.lead@example.test" required /></label>
         <label>Default role<select name="roleName" required>
-          <option value="VIEWER">Viewer</option>
-          <option value="SITE_OFFICER">Site officer</option>
           <option value="PROJECT_MANAGER">Project manager</option>
+          <option value="SITE_OFFICER">Site officer</option>
+          <option value="VIEWER">Viewer</option>
         </select></label>
-        <label>Initial project <span className="field-hint">(optional)</span><select name="projectId">
+        <label>Initial project <span className="field-hint">(optional)</span><select name="projectId" defaultValue={selectedProjectId}>
           <option value="">None</option>
           {projects.map(p => <option key={p.sharedId} value={p.sharedId}>{p.name} ({p.sharedId})</option>)}
         </select></label>
       </ActionForm>
-    </details>
+    </div>}
+
+    {activeTool === 'team' && <div className="setup-tool-card">
+      <h3>Assign project roles</h3>
+      {!projects.length ? <p className="empty-state">Create a project first before assigning project memberships.</p> : <>
+        <label>Project<select value={memberProjectId} onChange={e => setMemberProjectId(e.target.value)}>
+          {projects.map(p => <option key={p.sharedId} value={p.sharedId}>{p.name} ({p.sharedId})</option>)}
+        </select></label>
+        {membersLoading ? <TableSkeleton rows={2} cols={2} label="Loading project memberships" />
+          : memberships.length > 0 ? <div className="report-table-wrap"><table className="stack-mobile">
+            <thead><tr><th scope="col">Account</th><th scope="col">Role on {memberProjectId}</th></tr></thead>
+            <tbody>{memberships.map(row => <tr key={row.id}>
+              <th scope="row">{row.loginLabel}</th>
+              <td data-label="Role"><StatusBadge tone={row.roleName === 'ADMIN' || row.roleName === 'PROJECT_MANAGER' ? 'brand' : 'muted'}>{formatRoleLabel(row.roleName)}</StatusBadge></td>
+            </tr>)}</tbody>
+          </table></div> : <p className="explanation">No accounts assigned to {memberProjectId} yet.</p>}
+        <ActionForm button="Save project role" icon="check" onSave={async values => {
+          const account = await call(`/projects/${encodeURIComponent(memberProjectId)}/memberships/${values.get('userId')}`, {
+            token, method: 'PUT', data: { roleName: values.get('roleName') }
+          })
+          await loadMemberships(memberProjectId)
+          return `Saved ${formatRoleLabel(account.roleName).toLowerCase()} access on ${memberProjectId}.`
+        }}>
+          <label>Account<select name="userId" required>
+            <option value="">Choose an account</option>
+            {accounts.map(row => <option key={row.id} value={row.id}>{row.loginLabel} (default: {formatRoleLabel(row.roleName)})</option>)}
+          </select></label>
+          <label>Project role<select name="roleName" required>
+            <option value="PROJECT_MANAGER">Project manager</option>
+            <option value="SITE_OFFICER">Site officer</option>
+            <option value="VIEWER">Viewer</option>
+          </select></label>
+        </ActionForm>
+      </>}
+    </div>}
+
+    <h3>Projects ({projects.length})</h3>
+    {projects.length ? <div className="report-table-wrap"><table className="stack-mobile">
+      <thead><tr><th scope="col">ID</th><th scope="col">Project</th><th scope="col">Actions</th></tr></thead>
+      <tbody>{projects.map(proj => <tr key={proj.sharedId}>
+        <th scope="row" className="nowrap">{proj.sharedId}</th>
+        <td data-label="Project">{proj.name}</td>
+        <td data-label="Actions">
+          <div className="badge-group">
+            <button type="button" onClick={() => { setMemberProjectId(proj.sharedId); setActiveTool('team') }}>Team roles</button>
+            {onOpenOverview && <button type="button" onClick={() => onOpenOverview(proj.sharedId)}><Icon name="arrowRight" />Overview</button>}
+          </div>
+        </td>
+      </tr>)}</tbody>
+    </table></div> : <p className="empty-state">No projects created yet.</p>}
 
     <h3>Worker directory ({workers.length})</h3>
     <p className="explanation">Capacity or skill edits flag affected allocations for review.</p>
@@ -139,9 +285,10 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
                     reason: values.get('reason')
                   }
                 })
+                setEditingWorkerId('')
                 await refresh()
                 return result.impactedAllocations.length
-                  ? `${result.impactedAllocations.length} existing allocation(s) need review: ${result.impactedAllocations.map(row => row.allocationId).join(', ')}.`
+                  ? `${result.impactedAllocations.length} existing allocation(s) need review: ${result.impactedAllocations.map(row => `#${row.allocationId} (${row.projectId} · ${row.taskId})`).join(', ')}.`
                   : 'Worker profile saved. No allocation needs review.'
               }}>
                 <label>Name<input name="label" defaultValue={worker.label} required /></label>
@@ -163,14 +310,15 @@ export function AdminSetup({ token, projects = [], onProjectCreated }) {
     {loading && !accounts.length ? <TableSkeleton rows={3} cols={3} label="Loading accounts" />
       : accounts.length ? <>
         <div className="report-table-wrap"><table className="stack-mobile">
-          <thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Credentials</th></tr></thead>
+          <thead><tr><th scope="col">Email</th><th scope="col">Default role</th><th scope="col">Credentials</th></tr></thead>
           <tbody>{accountPager.visible.map(account => <tr key={account.id}>
             <th scope="row">{account.loginLabel}</th>
-            <td data-label="Role"><StatusBadge tone={account.roleName === 'PROJECT_MANAGER' ? 'brand' : 'muted'}>{formatRoleLabel(account.roleName || 'VIEWER')}</StatusBadge></td>
+            <td data-label="Default role"><StatusBadge tone={account.roleName === 'PROJECT_MANAGER' ? 'brand' : 'muted'}>{formatRoleLabel(account.roleName || 'VIEWER')}</StatusBadge></td>
             <td data-label="Credentials">
               <ActionForm button="Reset password" icon="refresh" pendingLabel="Resetting..." onSave={async () => {
                 const res = await call(`/setup/accounts/${account.id}/reset-password`, { token, method: 'POST', data: {} })
-                setTempCredentialNotice(`New temporary password for ${res.loginLabel}: ${res.temporaryPassword}`)
+                setTempCredential({ loginLabel: res.loginLabel, password: res.temporaryPassword })
+                setCopiedNotice(false)
                 return `Temporary password generated for ${res.loginLabel} (shown at top of Setup).`
               }} />
             </td>

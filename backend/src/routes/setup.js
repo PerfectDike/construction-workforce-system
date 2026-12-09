@@ -198,7 +198,7 @@ router.post('/setup/workers', async (req, res, next) => {
     const label = typeof req.body.label === 'string' ? req.body.label.trim() : ''
     const dailyCapacityHours = Number(req.body.dailyCapacityHours)
     const ids = skillIds(req.body.skillIds)
-    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.round(dailyCapacityHours * 100) !== dailyCapacityHours * 100) fail('Enter a worker name and a daily capacity from 0.01 to 24 hours')
+    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.abs(dailyCapacityHours * 100 - Math.round(dailyCapacityHours * 100)) > 0.000001) fail('Enter a worker name and a daily capacity from 0.01 to 24 hours')
     const worker = await prisma.$transaction(async tx => {
       const sharedId = await nextSharedId(tx, 'worker', 'W')
       await checkSkills(tx, ids)
@@ -220,7 +220,7 @@ router.patch('/setup/workers/:workerId', async (req, res, next) => {
     const ids = req.body.skillIds === undefined ? worker.skills.map(row => row.skillId) : skillIds(req.body.skillIds)
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
     if (!reason) fail('Give a reason for the worker change')
-    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.round(dailyCapacityHours * 100) !== dailyCapacityHours * 100) fail('Enter a worker name and a valid daily capacity')
+    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.abs(dailyCapacityHours * 100 - Math.round(dailyCapacityHours * 100)) > 0.000001) fail('Enter a worker name and a valid daily capacity')
     const result = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "Worker" WHERE id = ${worker.id} FOR UPDATE`
       await checkSkills(tx, ids)
@@ -229,9 +229,12 @@ router.patch('/setup/workers/:workerId', async (req, res, next) => {
       if (ids.length) await tx.workerSkill.createMany({ data: ids.map(skillId => ({ workerId: worker.id, skillId })) })
       const saved = await tx.worker.update({ where: { id: worker.id }, data: { label, dailyCapacityHours } })
       const allocations = await tx.allocation.findMany({ where: { workerId: worker.id, status: 'APPROVED' }, include: { task: { include: { skills: true, project: true } }, worker: { include: { availability: true } } }, orderBy: { id: 'asc' } })
-      const impactedAllocations = allocations.filter(row => row.task.skills.some(skill => !ids.includes(skill.skillId)) ||
-        allocations.filter(other => other.workDate.getTime() === row.workDate.getTime()).reduce((sum, other) => sum + Number(other.allocatedHours), 0) > Math.min(dailyCapacityHours, Number(row.worker.availability.find(day => day.workDate.getTime() === row.workDate.getTime())?.availableHours ?? 0)))
-        .map(row => ({ allocationId: row.id, projectId: row.task.project.sharedId, taskId: row.task.sharedId, workDate: row.workDate.toISOString().slice(0, 10) }))
+      const impactedAllocations = allocations.filter(row => {
+        if (row.task.skills.some(skill => !ids.includes(skill.skillId))) return true
+        const dayTotal = allocations.filter(other => other.workDate.getTime() === row.workDate.getTime()).reduce((sum, other) => sum + Number(other.allocatedHours), 0)
+        const cap = Math.min(dailyCapacityHours, Number(row.worker.availability.find(day => day.workDate.getTime() === row.workDate.getTime())?.availableHours ?? 0))
+        return Math.round(dayTotal * 100) > Math.round(cap * 100)
+      }).map(row => ({ allocationId: row.id, projectId: row.task.project.sharedId, taskId: row.task.sharedId, workDate: row.workDate.toISOString().slice(0, 10) }))
       await tx.provenanceEvent.create({ data: { entityType: 'Worker', entityId: worker.id, action: 'PROFILE_CHANGED', actorId: Number(req.actor.sub), reason, fromState: JSON.stringify({ label: before.label, dailyCapacityHours: Number(before.dailyCapacityHours), skillIds: before.skills.map(row => row.skillId) }), toState: JSON.stringify({ label, dailyCapacityHours, skillIds: ids }) } })
       return { sharedId: saved.sharedId, label, dailyCapacityHours, skillIds: ids, impactedAllocations }
     })

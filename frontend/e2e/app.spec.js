@@ -17,13 +17,18 @@ test('invalid credentials are rejected without opening the workspace', async ({ 
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden()
 })
 
-test('viewer sees reports but cannot enter management areas', async ({ page }) => {
+test('viewer sees reports, cannot enter management areas, and is redirected away from restricted hashes', async ({ page }) => {
   await signIn(page, 'robin.dale@example.test')
   const navigation = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(navigation.getByRole('button', { name: 'Overview' })).toBeVisible()
   await expect(navigation.getByRole('button', { name: 'Reports' })).toBeVisible()
+  await expect(navigation.getByRole('button', { name: 'Setup' })).toHaveCount(0)
   await expect(navigation.getByRole('button', { name: 'Planning' })).toHaveCount(0)
   await expect(navigation.getByRole('button', { name: 'Workforce' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Site updates' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Duration estimator' })).toHaveCount(0)
+  await page.goto('/#project=P001&tab=workforce&task=T102')
+  await expect(page.getByRole('heading', { name: 'Assign a worker' })).toHaveCount(0)
 })
 
 test('project manager can open planning and the duration estimator', async ({ page }) => {
@@ -47,8 +52,8 @@ test('project manager can open planning and the duration estimator', async ({ pa
   await page.getByRole('button', { name: 'Approve schedule' }).click()
   await expect(page.getByRole('heading', { name: 'Approve project schedule' })).toBeVisible()
   await page.getByRole('button', { name: 'Back to activities' }).click()
-  await page.getByRole('button', { name: 'Project access' }).click()
-  await expect(page.getByRole('heading', { name: 'Project access' })).toBeVisible()
+  await expect(navigation.getByRole('button', { name: 'Setup' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Project access' })).toHaveCount(0)
   await navigation.getByRole('button', { name: 'Duration estimator' }).click()
   await page.getByLabel('Planned days').fill('12')
   await page.getByRole('button', { name: /estimate/i }).click()
@@ -76,7 +81,12 @@ test('manager sees allocation prerequisites before choosing a worker', async ({ 
 
 test('site officer chooses one kind of update at a time', async ({ page }) => {
   await signIn(page, 'casey.lane@example.test')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Site updates' }).click()
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(navigation.getByRole('button', { name: 'Setup' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Planning' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Workforce' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Duration estimator' })).toHaveCount(0)
+  await navigation.getByRole('button', { name: 'Site updates' }).click()
   await page.getByRole('button', { name: 'Report work' }).first().click()
   await expect(page.getByRole('heading', { name: 'Report activity progress' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Submit progress' })).toBeDisabled()
@@ -108,4 +118,18 @@ test('mobile planning keeps actions and activities on the page', async ({ page }
   await expect(page.getByRole('button', { name: 'Approve schedule' })).toBeVisible()
   await expect(page.getByRole('heading', { name: /Activities \(/ })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('administrator sees only Setup, Overview, and Reports and manages project creation', async ({ page }) => {
+  await signIn(page, 'alex.admin@example.test')
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(navigation.getByRole('button', { name: 'Setup' })).toBeVisible()
+  await expect(navigation.getByRole('button', { name: 'Overview' })).toBeVisible()
+  await expect(navigation.getByRole('button', { name: 'Reports' })).toBeVisible()
+  await expect(navigation.getByRole('button', { name: 'Planning' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Workforce' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Site updates' })).toHaveCount(0)
+  await expect(navigation.getByRole('button', { name: 'Duration estimator' })).toHaveCount(0)
+  await navigation.getByRole('button', { name: 'Setup' }).click()
+  await expect(page.getByRole('heading', { name: 'Create a new project' })).toBeVisible()
 })

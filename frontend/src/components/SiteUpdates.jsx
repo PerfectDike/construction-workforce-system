@@ -1,6 +1,18 @@
 import React, { Fragment, useState } from 'react'
-import { day, formatStatusLabel } from '../api.js'
-import { ActionForm, ExpandableText, StatusBadge, TableDetailToggle } from './UiPrimitives.jsx'
+import { day, formatStatusLabel, readableDay, validDay } from '../api.js'
+import { ActionForm, ExpandableText, Icon, StatusBadge, TableDetailToggle } from './UiPrimitives.jsx'
+
+function enumerateApprovedDays(startIso, endIso, limit = 21) {
+  if (!validDay(startIso) || !validDay(endIso) || endIso < startIso) return []
+  const out = []
+  let cursor = Date.parse(`${startIso}T00:00:00Z`)
+  const endMs = Date.parse(`${endIso}T00:00:00Z`)
+  while (cursor <= endMs && out.length < limit) {
+    out.push(new Date(cursor).toISOString().slice(0, 10))
+    cursor += 86400000
+  }
+  return cursor <= endMs ? [] : out
+}
 
 function statusTone(status) {
   if (status === 'APPROVED') return 'ok'
@@ -81,7 +93,9 @@ export function SiteUpdates({ workflow, busy, mutate }) {
   const { task, allocations = [], baselines = [], permissions = {}, updates = [] } = workflow
   if (!permissions.submitHours && !permissions.approveHours) return null
 
-  const progressCanBeSubmitted = Boolean(baselines[0]?.taskSnapshot)
+  const approvedSnapshot = baselines[0]?.taskSnapshot
+  const progressCanBeSubmitted = Boolean(approvedSnapshot)
+  const approvedDays = approvedSnapshot ? enumerateApprovedDays(day(approvedSnapshot.startDate), day(approvedSnapshot.finishDate), 21) : []
   const selected = allocations.find(row => String(row.id) === allocationId)
   // Keep pending, current, and historical entries separate so corrections do not hide prior decisions.
   const current = updates.filter(row => row.allocationId === selected?.id && row.status === 'APPROVED')
@@ -102,27 +116,19 @@ export function SiteUpdates({ workflow, busy, mutate }) {
     </details>}
   </>
 
-  return <section>
-    <h3>Site updates</h3>
-    <p className="role-banner">{permissions.submitHours && !permissions.approveHours
-      ? 'Record progress for this activity, or record hours against a worker allocation. A manager reviews each submission before it appears in reports.'
-      : 'Review site updates, then approve, reject, or withdraw them. Approved entries appear in reports.'}</p>
-
-    {permissions.approveHours && updateLists}
-
-    {permissions.submitHours && !progressCanBeSubmitted && <div className="next-step">
+  const submissionSection = <>
+    {!progressCanBeSubmitted && <div className="next-step">
       <strong>Approve the project schedule first</strong>
       <p>A project manager must approve a baseline containing this activity before site progress can be submitted.</p>
     </div>}
 
-    {permissions.submitHours && progressCanBeSubmitted && <div className="site-report-choice" role="group" aria-label="Choose what to report">
+    {progressCanBeSubmitted && <div className="site-report-choice" role="group" aria-label="Choose what to report">
       <button type="button" aria-pressed={reportMode === 'progress'} onClick={() => setReportMode('progress')}>Report activity progress</button>
       <button type="button" aria-pressed={reportMode === 'hours'} onClick={() => setReportMode('hours')}>Record worker hours</button>
     </div>}
 
-    {permissions.submitHours && progressCanBeSubmitted && reportMode === 'progress' && <div className="allocation-form">
+    {progressCanBeSubmitted && reportMode === 'progress' && <div className="allocation-form">
       <h4>Report activity progress</h4>
-      <p className="explanation">Use this when you have a progress update but no worker hours to record. Choose the date the progress was observed.</p>
       <ActionForm button="Submit progress" pendingLabel="Submitting..." icon="send" resetOnSuccess busy={busy}
         submitDisabled={!progressDate || (progressPercent === '' && !progressFinishDate)} onSave={async values => {
         const pct = values.get('progressPercent')
@@ -139,23 +145,48 @@ export function SiteUpdates({ workflow, busy, mutate }) {
         setProgressFinishDate('')
         return 'Progress submitted for approval.'
       }}>
-        <label>Work date<input name="workDate" type="date" value={progressDate} onChange={event => setProgressDate(event.target.value)} required /></label>
+        {approvedDays.length > 0 && <div className="approved-date-strip" role="group" aria-label="Choose a scheduled date">
+          <span className="field-hint">Scheduled dates:</span>
+          <div className="worker-pills">
+            {approvedDays.map(d => <button key={d} type="button" className={`date-pill${progressDate === d ? ' is-selected' : ''}`}
+              aria-pressed={progressDate === d}
+              onClick={() => {
+                setProgressDate(d)
+                if (progressPercent === '100' && !progressFinishDate) setProgressFinishDate(d)
+              }}><Icon name="calendar" />{readableDay(d)}</button>)}
+          </div>
+        </div>}
+        <label>Work date<input name="workDate" type="date" value={progressDate}
+          onClick={event => event.currentTarget.showPicker?.()}
+          onChange={event => {
+            const val = event.target.value
+            setProgressDate(val)
+            if (progressPercent === '100' && !progressFinishDate && val) setProgressFinishDate(val)
+          }} required /></label>
         {updates.some(row => row.allocationId == null && row.status === 'APPROVED' && row.isCurrent && day(row.workDate) === progressDate) &&
           <label>Approved entry to correct<select name="correction" required>
             <option value="">Choose an approved update</option>
             {updates.filter(row => row.allocationId == null && row.status === 'APPROVED' && row.isCurrent && day(row.workDate) === progressDate)
               .map(row => <option key={row.id} value={row.id}>Update #{row.id} · {row.progressPercent}%</option>)}
           </select></label>}
-        <label>Progress % <span className="field-hint">(0 to 100)</span><input name="progressPercent" type="number" min="0" max="100" step="1" value={progressPercent} onChange={event => setProgressPercent(event.target.value)} /></label>
-        <label>Actual finish date <span className="field-hint">(if finished)</span><input name="actualFinishDate" type="date" value={progressFinishDate} onChange={event => setProgressFinishDate(event.target.value)} /></label>
+        <label>Progress % <span className="field-hint">(0 to 100)</span><input name="progressPercent" type="number" min="0" max="100" step="1" value={progressPercent}
+          onChange={event => {
+            const val = event.target.value
+            setProgressPercent(val)
+            if (val === '100' && !progressFinishDate && progressDate) setProgressFinishDate(progressDate)
+          }} /></label>
+        <label>Actual finish date <span className="field-hint">(set when finished)</span>
+          <input name="actualFinishDate" type="date" value={progressFinishDate}
+            onClick={event => event.currentTarget.showPicker?.()}
+            onChange={event => setProgressFinishDate(event.target.value)} />
+        </label>
         <label>Site note <span className="field-hint">(optional)</span><textarea name="note" /></label>
         {progressPercent === '' && !progressFinishDate && <p className="form-guidance">Enter a progress percentage or an actual finish date to submit.</p>}
       </ActionForm>
     </div>}
 
-    {permissions.submitHours && progressCanBeSubmitted && reportMode === 'hours' && (allocations.length ? <div className="allocation-form">
+    {progressCanBeSubmitted && reportMode === 'hours' && (allocations.length ? <div className="allocation-form">
       <h4>Record worker hours</h4>
-      <p className="explanation">Choose the worker assignment for the hours being reported.</p>
       <label>Worker assignment<select value={allocationId} onChange={event => setAllocationId(event.target.value)} disabled={busy}>
         <option value="">Choose an assignment</option>
         {allocations.map(row => <option key={row.id} value={row.id}>
@@ -190,6 +221,14 @@ export function SiteUpdates({ workflow, busy, mutate }) {
       <strong>No worker assigned yet</strong>
       <p>A project manager must allocate a worker before hours can be recorded. Choose “Report activity progress” above if you only need to record progress.</p>
     </div>)}
-    {!permissions.approveHours && updateLists}
+  </>
+
+  return <section>
+    <h3>Site updates</h3>
+    {permissions.approveHours && updateLists}
+    {permissions.submitHours && !permissions.approveHours && <>
+      {submissionSection}
+      {updateLists}
+    </>}
   </section>
 }

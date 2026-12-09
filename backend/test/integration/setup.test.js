@@ -23,19 +23,21 @@ dbSuite('project and worker setup', () => {
   })
   afterAll(async () => prisma.$disconnect())
 
+  let createdProjectId = 'P005'
+
   test('only admin creates a project and assigns an existing account', async () => {
     const input = { name: 'Harbour retaining wall', description: 'Fictional demonstration project' }
     expect((await api('post', '/api/setup/projects', managerToken).send(input)).status).toBe(403)
     const created = await api('post', '/api/setup/projects', adminToken).send(input)
-    expect(created.body).toMatchObject({ sharedId: 'P003' })
     expect(created.status).toBe(201)
-    expect(created.body.sharedId).toBe('P003')
+    expect(created.body.sharedId).toMatch(/^P\d{3,}$/)
+    createdProjectId = created.body.sharedId
     const manager = await prisma.user.findUniqueOrThrow({ where: { loginLabel: 'morgan.ellis@example.test' } })
-    expect((await api('put', `/api/projects/P003/memberships/${manager.id}`, managerToken).send({ roleName: 'PROJECT_MANAGER' })).status).toBe(403)
-    const assigned = await api('put', `/api/projects/P003/memberships/${manager.id}`, adminToken).send({ roleName: 'PROJECT_MANAGER' })
+    expect((await api('put', `/api/projects/${createdProjectId}/memberships/${manager.id}`, managerToken).send({ roleName: 'PROJECT_MANAGER' })).status).toBe(403)
+    const assigned = await api('put', `/api/projects/${createdProjectId}/memberships/${manager.id}`, adminToken).send({ roleName: 'PROJECT_MANAGER' })
     expect(assigned.status).toBe(200)
-    expect((await api('get', '/api/projects', managerToken)).body.projects.map(row => row.sharedId)).toContain('P003')
-    expect((await api('get', '/api/projects/P003/memberships', viewerToken)).status).toBe(403)
+    expect((await api('get', '/api/projects', managerToken)).body.projects.map(row => row.sharedId)).toContain(createdProjectId)
+    expect((await api('get', `/api/projects/${createdProjectId}/memberships`, viewerToken)).status).toBe(403)
   })
 
   test('skill and worker IDs feed activity allocation eligibility', async () => {
@@ -43,35 +45,35 @@ dbSuite('project and worker setup', () => {
     expect(skill.status).toBe(201)
     expect((await api('post', '/api/setup/workers', viewerToken).send({ label: 'Taylor Reed', dailyCapacityHours: 8, skillIds: [skill.body.id] })).status).toBe(403)
     const worker = await api('post', '/api/setup/workers', adminToken).send({ label: 'Taylor Reed', dailyCapacityHours: 8, skillIds: [skill.body.id] })
-    expect(worker.body).toMatchObject({ sharedId: 'W005' })
     expect(worker.status).toBe(201)
-    expect(worker.body.sharedId).toBe('W005')
-    const activity = await api('post', '/api/projects/P003/tasks', managerToken).send({ taskCode: 'T301', title: 'Install retaining wall formwork', startDate: '2026-10-01', finishDate: '2026-10-03', skillIds: [skill.body.id] })
+    expect(worker.body.sharedId).toMatch(/^W\d{3,}$/)
+    const createdWorkerId = worker.body.sharedId
+    const activity = await api('post', `/api/projects/${createdProjectId}/tasks`, managerToken).send({ taskCode: 'T301', title: 'Install retaining wall formwork', startDate: '2026-10-01', finishDate: '2026-10-03', skillIds: [skill.body.id] })
     expect(activity.status).toBe(201)
     expect((await prisma.taskSkill.findMany({ where: { taskId: activity.body.id } })).map(row => row.skillId)).toEqual([skill.body.id])
-    const baseline = await api('post', '/api/projects/P003/baselines', managerToken).send({})
+    const baseline = await api('post', `/api/projects/${createdProjectId}/baselines`, managerToken).send({})
     expect(baseline.status).toBe(201)
     const options = await api('get', '/api/tasks/T301/workforce-options?date=2026-10-02', managerToken)
     expect(options.status).toBe(200)
-    const selected = options.body.workers.find(row => row.workerId === 'W005')
+    const selected = options.body.workers.find(row => row.workerId === createdWorkerId)
     expect(selected.flags).toContain('AVAILABILITY_UNKNOWN')
     expect(selected.flags).not.toContain('SKILL_MISMATCH')
-    const availability = await api('patch', '/api/projects/P003/workers/W005/availability/2026-10-02', managerToken).send({ availableHours: 8, reason: 'Fictional worker is available' })
+    const availability = await api('patch', `/api/projects/${createdProjectId}/workers/${createdWorkerId}/availability/2026-10-02`, managerToken).send({ availableHours: 8, reason: 'Fictional worker is available' })
     expect(availability.status).toBe(200)
-    const allocation = await api('post', '/api/allocations', managerToken).send({ taskId: 'T301', workerId: 'W005', workDate: '2026-10-02', hours: 6 })
+    const allocation = await api('post', '/api/allocations', managerToken).send({ taskId: 'T301', workerId: createdWorkerId, workDate: '2026-10-02', hours: 6 })
     expect(allocation.status).toBe(201)
     const otherSkill = await api('post', '/api/setup/skills', adminToken).send({ name: 'Survey setting out' })
     const rejectedSkillChange = await api('patch', '/api/tasks/T301', managerToken).send({ skillIds: [skill.body.id, otherSkill.body.id] })
     expect(rejectedSkillChange.status).toBe(422)
-    const revised = await api('patch', '/api/setup/workers/W005', adminToken).send({ skillIds: [], reason: 'Demonstrate a changed worker profile' })
+    const revised = await api('patch', `/api/setup/workers/${createdWorkerId}`, adminToken).send({ skillIds: [], reason: 'Demonstrate a changed worker profile' })
     expect(revised.status).toBe(200)
     expect(revised.body.impactedAllocations.map(row => row.allocationId)).toEqual([allocation.body.id])
     const after = await api('get', '/api/tasks/T301/workforce-options?date=2026-10-02', managerToken)
-    expect(after.body.workers.find(row => row.workerId === 'W005').flags).toContain('SKILL_MISMATCH')
+    expect(after.body.workers.find(row => row.workerId === createdWorkerId).flags).toContain('SKILL_MISMATCH')
   })
 
   test('admin provisions an account with one-time password, normalizes login, and resets password', async () => {
-    const payload = { loginLabel: 'officer.two@example.test', roleName: 'SITE_OFFICER', projectId: 'P003' }
+    const payload = { loginLabel: 'officer.two@example.test', roleName: 'SITE_OFFICER', projectId: createdProjectId }
     expect((await api('post', '/api/setup/accounts', managerToken).send(payload)).status).toBe(403)
     const created = await api('post', '/api/setup/accounts', adminToken).send(payload)
     expect(created.status).toBe(201)

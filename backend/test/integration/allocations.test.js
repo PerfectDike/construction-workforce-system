@@ -58,6 +58,7 @@ dbSuite('allocations with a seeded test database', () => {
     })
     expect(options.body.workers.find(row => row.workerId === 'W002').flags)
       .toEqual(expect.arrayContaining(['SKILL_MISMATCH', 'AVAILABILITY_UNKNOWN']))
+    expect(options.body.workers.find(row => row.workerId === 'W002').missingSkills).toEqual(['drainage'])
     expect((await request(app).get('/api/tasks/T102/workforce-options?date=2026-02-30')
       .set('Authorization', `Bearer ${token}`)).status).toBe(422)
     const viewer = await request(app).post('/api/auth/login')
@@ -84,6 +85,17 @@ dbSuite('allocations with a seeded test database', () => {
       .set('Authorization', 'Bearer ' + viewer.body.token)
       .send({ workerId: 'W001', workDate: '2026-11-04', hours: 5, reason: 'Viewer attempt' })
     expect(forbidden.status).toBe(403)
+
+    const unchanged = await change(6)
+    expect(unchanged.status).toBe(422)
+    expect(unchanged.body.error.code).toBe('ALLOCATION_UNCHANGED')
+
+    const editPreview = await request(app).get(`/api/tasks/T102/workforce-options?date=2026-11-04&excludeAllocationId=${original.id}`)
+      .set('Authorization', authorization)
+    expect(editPreview.status).toBe(200)
+    expect(editPreview.body.workers.find(row => row.workerId === 'W001')).toMatchObject({
+      committedHours: 2, remainingHours: 6, eligible: true
+    })
 
     const revised = await change(5.5)
     expect(revised.status).toBe(201)
@@ -155,6 +167,14 @@ dbSuite('allocations with a seeded test database', () => {
       .send({ availableHours: 8, reason: 'Viewer attempt' })).status).toBe(403)
     expect((await request(app).patch(endpoint).set('Authorization', authorization)
       .send({ availableHours: 24.001, reason: 'Invalid precision' })).status).toBe(422)
+
+    const rangeEndpoint = '/api/projects/P001/workers/W003/availability-range'
+    expect((await request(app).post(rangeEndpoint).set('Authorization', 'Bearer ' + viewer.body.token)
+      .send({ fromDate: '2026-11-12', toDate: '2026-11-16', availableHours: 8, weekdaysOnly: true, reason: 'Viewer attempt' })).status).toBe(403)
+    const rangeSaved = await request(app).post(rangeEndpoint).set('Authorization', authorization)
+      .send({ fromDate: '2026-11-12', toDate: '2026-11-16', availableHours: 8, weekdaysOnly: true, reason: 'Weekly paving shift rota' })
+    expect(rangeSaved.status).toBe(200)
+    expect(rangeSaved.body).toMatchObject({ workerId: 'W003', updatedCount: 3, capacityHours: 8, affected: false })
   })
 })
 

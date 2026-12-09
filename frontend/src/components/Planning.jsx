@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { baselineScheduleChanges, call, day, formatRoleLabel, planChangeSummary, readableDay, validateNewTask, validateWorkingPlan } from '../api.js'
+import { baselineScheduleChanges, call, day, planChangeSummary, readableDay, validateNewTask, validateWorkingPlan } from '../api.js'
 import { ActionForm, ExpandableText, FieldError, Icon, SkeletonLines, Spinner, StatusBadge, StatusBanner } from './UiPrimitives.jsx'
 
 export function Planning({ workflow, tasks = [], busy, mutate, openWorkforce, openBaseline, token }) {
@@ -167,9 +167,37 @@ export function Planning({ workflow, tasks = [], busy, mutate, openWorkforce, op
   </section>
 }
 
-export function ProjectTaskCreation({ projectId, token, onCreated, onCancel }) {
+function suggestNextTaskCode(projectId, tasks = []) {
+  const projectMatch = String(projectId || '').match(/^P0*(\d+)$/i)
+  const prefixNum = projectMatch ? Number(projectMatch[1]) * 100 : 100
+  const highestInProject = tasks.reduce((max, row) => {
+    const code = String(row.sharedId || row.taskCode || '')
+    const match = code.match(/^T(\d{3,})$/i)
+    return match ? Math.max(max, Number(match[1])) : max
+  }, prefixNum)
+  return `T${String(highestInProject + 1).padStart(3, '0')}`
+}
+
+function nextValidStartAfter(predecessorTasks = []) {
+  let latestMs = 0
+  for (const pred of predecessorTasks) {
+    const fin = day(pred.finishDate)
+    if (!fin) continue
+    const ms = Date.parse(`${fin}T00:00:00Z`) + (pred.isMilestone ? 0 : 86400000)
+    if (ms > latestMs) latestMs = ms
+  }
+  return latestMs ? new Date(latestMs).toISOString().slice(0, 10) : ''
+}
+
+export function ProjectTaskCreation({ projectId, tasks = [], token, onCreated, onCancel }) {
   const [skills, setSkills] = useState([])
   const [skillsError, setSkillsError] = useState('')
+  const [taskCode, setTaskCode] = useState(() => suggestNextTaskCode(projectId, tasks))
+  const [startDate, setStartDate] = useState('')
+  const [finishDate, setFinishDate] = useState('')
+  const [isMilestone, setIsMilestone] = useState(false)
+  const [selectedPredecessors, setSelectedPredecessors] = useState([])
+
   useEffect(() => {
     const controller = new AbortController()
     setSkillsError('')
@@ -179,10 +207,28 @@ export function ProjectTaskCreation({ projectId, token, onCreated, onCancel }) {
     return () => controller.abort()
   }, [projectId, token])
 
+  const activeTasks = tasks.filter(row => row.status === 'WORKING')
+  const taskLabel = id => {
+    const match = activeTasks.find(row => String(row.sharedId || row.taskCode || row.id) === String(id))
+    return match ? `${id} · ${match.title} (finishes ${readableDay(match.finishDate)})` : String(id)
+  }
+
+  const addPredecessor = id => {
+    if (!id || selectedPredecessors.includes(id)) return
+    const nextList = [...selectedPredecessors, id]
+    setSelectedPredecessors(nextList)
+    const predObjs = activeTasks.filter(row => nextList.includes(String(row.sharedId || row.taskCode || row.id)))
+    const earliest = nextValidStartAfter(predObjs)
+    if (earliest && (!startDate || startDate < earliest)) {
+      setStartDate(earliest)
+      if (isMilestone || !finishDate || finishDate < earliest) setFinishDate(earliest)
+    }
+  }
+
   return <section className="add-activity-panel">
     <div className="add-activity-heading"><h3>New activity</h3><button type="button" onClick={onCancel}>Cancel</button></div>
       {skillsError && <StatusBanner kind="error" message={`Could not load skills: ${skillsError}`} />}
-      <ActionForm button="Create activity" icon="plus" resetOnSuccess validate={validateNewTask} onSave={async values => {
+      <ActionForm button="Create activity" icon="plus" validate={validateNewTask} onSave={async values => {
         const saved = await call(`/projects/${encodeURIComponent(projectId)}/tasks`, {
           token,
           method: 'POST',
@@ -190,32 +236,79 @@ export function ProjectTaskCreation({ projectId, token, onCreated, onCancel }) {
             taskCode: values.get('taskCode').trim().toUpperCase(),
             title: values.get('newTitle').trim(),
             startDate: values.get('newStartDate'),
-            finishDate: values.get('newFinishDate'),
-            isMilestone: values.has('newMilestone'),
-            predecessorIds: values.get('newPredecessors').split(',').map(id => id.trim()).filter(Boolean),
-            skillIds: values.getAll('skillIds').map(Number)
+            finishDate: isMilestone ? values.get('newStartDate') : values.get('newFinishDate'),
+            isMilestone,
+            predecessorIds: selectedPredecessors,
+            skillIds: isMilestone ? [] : values.getAll('skillIds').map(Number)
           }
         })
         onCreated(saved.sharedId)
         return `Activity ${saved.sharedId} created.`
       }}>
         {errors => <>
-          <label>Activity ID <span className="field-hint">(e.g. T107)</span><input name="taskCode" placeholder="T107" pattern="T[0-9]{3,}" required aria-invalid={!!errors.taskCode} aria-describedby={errors.taskCode ? 'new-code-error' : undefined} /></label>
+          <label>Activity ID <span className="field-hint">(suggested next ID, editable)</span>
+            <input name="taskCode" value={taskCode} onChange={e => setTaskCode(e.target.value.toUpperCase())} placeholder="T107" pattern="T[0-9]{3,}" required aria-invalid={!!errors.taskCode} aria-describedby={errors.taskCode ? 'new-code-error' : undefined} />
+          </label>
           <FieldError id="new-code-error" message={errors.taskCode} />
-          <label>Activity title<input name="newTitle" required aria-invalid={!!errors.newTitle} aria-describedby={errors.newTitle ? 'new-title-error' : undefined} /></label>
+          <label>Activity title<input name="newTitle" placeholder="e.g. Install acoustic ceiling grid" required aria-invalid={!!errors.newTitle} aria-describedby={errors.newTitle ? 'new-title-error' : undefined} /></label>
           <FieldError id="new-title-error" message={errors.newTitle} />
-          <label>Start date<input name="newStartDate" type="date" required aria-invalid={!!errors.newStartDate} aria-describedby={errors.newStartDate ? 'new-start-error' : undefined} /></label>
-          <FieldError id="new-start-error" message={errors.newStartDate} />
-          <label>Finish date<input name="newFinishDate" type="date" required aria-invalid={!!errors.newFinishDate} aria-describedby={errors.newFinishDate ? 'new-finish-error' : undefined} /></label>
-          <FieldError id="new-finish-error" message={errors.newFinishDate} />
-          <label className="checkbox-option"><input name="newMilestone" type="checkbox" /> <span>Milestone <span className="field-hint">(single date, no hours)</span></span></label>
-          <label>Predecessors <span className="field-hint">(comma-separated, e.g. T101, T102)</span><input name="newPredecessors" aria-invalid={!!errors.newPredecessors} aria-describedby={errors.newPredecessors ? 'new-pred-error' : undefined} /></label>
-          <FieldError id="new-pred-error" message={errors.newPredecessors} />
-          <fieldset className="skills-fieldset"><legend>Required skills</legend>
+          <label className="checkbox-option">
+            <input name="newMilestone" type="checkbox" checked={isMilestone} onChange={e => {
+              const checked = e.target.checked
+              setIsMilestone(checked)
+              if (checked && startDate) setFinishDate(startDate)
+            }} />
+            <span>Milestone <span className="field-hint">(single date, no worker hours)</span></span>
+          </label>
+          <div className="predecessor-picker">
+            <input type="hidden" name="newPredecessors" value={selectedPredecessors.join(',')} />
+            <label>Must follow <span className="field-hint">(optional, auto-adjusts earliest start date)</span>
+              <select value="" onChange={event => addPredecessor(event.target.value)} aria-invalid={!!errors.newPredecessors} aria-describedby={errors.newPredecessors ? 'new-pred-error' : undefined}>
+                <option value="">{activeTasks.length ? 'Choose a predecessor activity' : 'No existing activities yet (first activity)'}</option>
+                {activeTasks
+                  .filter(row => !selectedPredecessors.includes(String(row.sharedId || row.taskCode || row.id)) && String(row.sharedId || row.taskCode) !== taskCode.trim())
+                  .map(row => <option key={row.id} value={row.sharedId || row.taskCode || String(row.id)}>
+                    {row.sharedId || row.taskCode} · {row.title} (finishes {day(row.finishDate)})
+                  </option>)}
+              </select>
+            </label>
+            {selectedPredecessors.length > 0 && <ul className="predecessor-selected">{selectedPredecessors.map(id =>
+              <li key={id}>{taskLabel(id)} <button type="button" onClick={() => setSelectedPredecessors(current => current.filter(value => value !== id))}>Remove</button></li>)}</ul>}
+            <FieldError id="new-pred-error" message={errors.newPredecessors} />
+          </div>
+          <div className="plan-date-grid">
+            <div>
+              <label>{isMilestone ? 'Milestone date' : 'Start date'}
+                <input name="newStartDate" type="date" value={startDate}
+                  onClick={e => e.currentTarget.showPicker?.()}
+                  onChange={e => {
+                    const val = e.target.value
+                    setStartDate(val)
+                    if (isMilestone || (finishDate && val && finishDate < val)) setFinishDate(val)
+                    else if (!finishDate && val) setFinishDate(val)
+                  }} required aria-invalid={!!errors.newStartDate} aria-describedby={errors.newStartDate ? 'new-start-error' : undefined} />
+              </label>
+              {readableDay(startDate) && <small className="date-reading">{readableDay(startDate)}</small>}
+              <FieldError id="new-start-error" message={errors.newStartDate} />
+            </div>
+            <div>
+              <label>Finish date
+                <input name="newFinishDate" type="date" value={isMilestone ? startDate : finishDate}
+                  min={startDate || undefined}
+                  readOnly={isMilestone}
+                  onClick={e => { if (!isMilestone) e.currentTarget.showPicker?.() }}
+                  onChange={e => { if (!isMilestone) setFinishDate(e.target.value) }}
+                  required aria-invalid={!!errors.newFinishDate} aria-describedby={errors.newFinishDate ? 'new-finish-error' : undefined} />
+              </label>
+              {readableDay(isMilestone ? startDate : finishDate) && <small className="date-reading">{readableDay(isMilestone ? startDate : finishDate)}</small>}
+              <FieldError id="new-finish-error" message={errors.newFinishDate} />
+            </div>
+          </div>
+          {!isMilestone && <fieldset className="skills-fieldset"><legend>Required skills</legend>
             {skills.length ? <div className="checkbox-grid">
               {skills.map(skill => <label key={skill.id} className="checkbox-option"><input type="checkbox" name="skillIds" value={skill.id} /> <span>{skill.name}</span></label>)}
             </div> : <p className="explanation">No skills configured yet.</p>}
-          </fieldset>
+          </fieldset>}
         </>}
       </ActionForm>
   </section>
@@ -323,86 +416,5 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
       <button type="button" onClick={openWorkforce}>Assign workers</button>
       <button type="button" onClick={openOverview}>View project overview</button>
     </div>}
-  </section>
-}
-
-export function ProjectAccounts({ projectId, token, isAdmin, mailConfigured = true, openSetup }) {
-  const [memberships, setMemberships] = useState([])
-  const [accounts, setAccounts] = useState([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-
-  const refresh = async () => {
-    if (!isAdmin) return
-    setLoading(true)
-    setError('')
-    try {
-      const [members, users] = await Promise.all([
-        call(`/projects/${encodeURIComponent(projectId)}/memberships`, { token }),
-        call('/setup/accounts', { token })
-      ])
-      setMemberships(members.memberships)
-      setAccounts(users.accounts)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => { refresh() }, [projectId, token, isAdmin])
-
-  return <section>
-    <h2>Project access</h2>
-    {mailConfigured ? <>
-      <p>Invite a new project account and assign its role for this project.</p>
-      <ActionForm button="Invite project account" icon="userPlus" resetOnSuccess onSave={async values => {
-        const created = await call(`/projects/${encodeURIComponent(projectId)}/accounts`, {
-          token, method: 'POST', data: { loginLabel: values.get('loginLabel').trim(), roleName: values.get('roleName') }
-        })
-        await refresh()
-        return `Invited ${created.loginLabel} as ${formatRoleLabel(created.roleName).toLowerCase()}.`
-      }}>
-        <label>Account email <span className="field-hint">(@example.test)</span><input name="loginLabel" type="email" placeholder="new.officer@example.test" required /></label>
-        <label>Project role<select name="roleName" required>
-          <option value="VIEWER">Viewer</option><option value="SITE_OFFICER">Site officer</option><option value="PROJECT_MANAGER">Project manager</option>
-        </select></label>
-      </ActionForm>
-    </> : <StatusBanner kind="info"
-      message={isAdmin
-        ? 'Email invitation links are disabled in this live environment. Create or reset accounts directly in Setup, then assign their project role below.'
-        : 'Email invitations are not configured in this live environment. Contact an administrator to provision a new account or update project membership.'}
-      actionLabel={isAdmin && openSetup ? 'Open Setup' : undefined}
-      onAction={isAdmin ? openSetup : undefined} />}
-
-    {!isAdmin && mailConfigured && <p className="explanation">Invited accounts receive project access; administrators manage existing memberships.</p>}
-
-    {isAdmin && <>
-      <h3>Current memberships ({memberships.length}) &amp; role assignment</h3>
-      <p>Assign an existing account to this project. Its current sign-in credentials stay the same.</p>
-      {error && <StatusBanner kind="error" message={error} actionLabel="Retry" onAction={refresh} />}
-      {loading && !memberships.length ? <SkeletonLines count={3} label="Loading project memberships" />
-        : memberships.length > 0 && <div className="report-table-wrap"><table className="stack-mobile">
-          <thead><tr><th scope="col">Account</th><th scope="col">Project role</th></tr></thead>
-          <tbody>{memberships.map(row => <tr key={row.id}>
-            <th scope="row">{row.loginLabel}</th>
-            <td data-label="Project role"><StatusBadge tone={row.roleName === 'ADMIN' || row.roleName === 'PROJECT_MANAGER' ? 'brand' : 'muted'}>{formatRoleLabel(row.roleName)}</StatusBadge></td>
-          </tr>)}</tbody>
-        </table></div>}
-      <ActionForm button="Save role" icon="check" onSave={async values => {
-        const account = await call(`/projects/${encodeURIComponent(projectId)}/memberships/${values.get('userId')}`, {
-          token, method: 'PUT', data: { roleName: values.get('roleName') }
-        })
-        await refresh()
-        return `Project role saved: ${formatRoleLabel(account.roleName).toLowerCase()}.`
-      }}>
-        <label>Account<select name="userId" required><option value="">Choose an account</option>
-          {accounts.map(row => <option key={row.id} value={row.id}>{row.loginLabel}</option>)}
-        </select></label>
-        <label>Project role<select name="roleName" required>
-          <option value="VIEWER">Viewer</option><option value="SITE_OFFICER">Site officer</option><option value="PROJECT_MANAGER">Project manager</option>
-        </select></label>
-      </ActionForm>
-    </>}
   </section>
 }

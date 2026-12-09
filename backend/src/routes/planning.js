@@ -43,24 +43,41 @@ router.get('/projects/:projectId/tasks', async (req, res, next) => {
     const project = await prisma.project.findUnique({ where: /^\d+$/.test(reference) ? { id: Number(reference) } : { sharedId: reference } })
     if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found' } })
     await requireProject(req.actor, project.id)
-    const tasks = await prisma.task.findMany({
-      where: { projectId: project.id },
-      select: { id: true, sharedId: true, taskCode: true, title: true, status: true,
-        startDate: true, finishDate: true, isMilestone: true,
-        skills: { select: { skillId: true, skill: { select: { name: true } } } },
-        allocations: { where: { status: 'APPROVED' }, select: { id: true } },
-        updates: { where: { status: 'SUBMITTED' }, select: { id: true } },
-        predecessors: { select: { predecessor: { select: { id: true, sharedId: true, taskCode: true } } } }
-      },
-      orderBy: { taskCode: 'asc' }
+    const [tasks, latestBaseline] = await Promise.all([
+      prisma.task.findMany({
+        where: { projectId: project.id },
+        select: { id: true, sharedId: true, taskCode: true, title: true, status: true,
+          startDate: true, finishDate: true, isMilestone: true,
+          skills: { select: { skillId: true, skill: { select: { name: true } } } },
+          allocations: { where: { status: 'APPROVED' }, select: { id: true, allocatedHours: true } },
+          updates: { where: { status: 'SUBMITTED' }, select: { id: true } },
+          predecessors: { select: { predecessor: { select: { id: true, sharedId: true, taskCode: true } } } }
+        },
+        orderBy: { taskCode: 'asc' }
+      }),
+      prisma.baseline.findFirst({
+        where: { projectId: project.id },
+        orderBy: { versionNo: 'desc' },
+        select: { versionNo: true, tasks: { select: { taskId: true, startDate: true, finishDate: true, isMilestone: true } } }
+      })
+    ])
+    const approvedById = new Map((latestBaseline?.tasks || []).map(row => [row.taskId, row]))
+    res.json({
+      latestBaselineVersion: latestBaseline?.versionNo ?? null,
+      tasks: tasks.map(({ predecessors, skills, allocations, updates, ...task }) => {
+        const snapshot = approvedById.get(task.id) || null
+        return {
+          ...task,
+          skillIds: skills.map(row => row.skillId),
+          skillNames: skills.map(row => row.skill.name),
+          approvedAllocationCount: allocations.length,
+          approvedAllocationHours: Math.round(allocations.reduce((sum, row) => sum + Number(row.allocatedHours), 0) * 100) / 100,
+          approvedSchedule: snapshot ? { startDate: snapshot.startDate, finishDate: snapshot.finishDate, isMilestone: snapshot.isMilestone } : null,
+          pendingUpdateCount: updates.length,
+          predecessorIds: predecessors.map(({ predecessor }) => predecessor.sharedId || predecessor.taskCode || String(predecessor.id))
+        }
+      })
     })
-    res.json({ tasks: tasks.map(({ predecessors, skills, allocations, updates, ...task }) => ({ ...task,
-      skillIds: skills.map(row => row.skillId),
-      skillNames: skills.map(row => row.skill.name),
-      approvedAllocationCount: allocations.length,
-      pendingUpdateCount: updates.length,
-      predecessorIds: predecessors.map(({ predecessor }) => predecessor.sharedId || predecessor.taskCode || String(predecessor.id))
-    })) })
   } catch (error) { next(error) }
 })
 const bad = (message, code = 'VALIDATION_ERROR', details) => Object.assign(new Error(message), { status: 422, code, details })
@@ -119,7 +136,7 @@ router.get('/tasks/:taskId/workflow', async (req, res, next) => {
     })
     if (!task) return res.status(404).json({ error: { code: 'TASK_NOT_FOUND', message: 'Task not found' } })
     const role = await requireProject(req.actor, task.projectId)
-    const manage = ['ADMIN', 'PROJECT_MANAGER'].includes(role)
+    const manage = role === 'PROJECT_MANAGER'
     const baselines = await prisma.baseline.findMany({
       where: { projectId: task.projectId },
       select: { id: true, versionNo: true, approvedAt: true, reason: true,
@@ -130,18 +147,18 @@ router.get('/tasks/:taskId/workflow', async (req, res, next) => {
     })
     const projectTaskRefs = await prisma.task.findMany({ where: { projectId: task.projectId }, select: { id: true, sharedId: true, taskCode: true } })
     const taskRefById = new Map(projectTaskRefs.map(row => [row.id, row.sharedId || row.taskCode || String(row.id)]))
-    const submitHours = ['ADMIN', 'SITE_OFFICER'].includes(role)
+    const submitHours = role === 'SITE_OFFICER'
     const [allocations, workers, updates, allocationHistory] = await Promise.all([
       prisma.allocation.findMany({
         where: { taskId: task.id, status: 'APPROVED' },
-        select: { id: true, workDate: true, allocatedHours: true, worker: { select: { label: true, sharedId: true } } },
+        select: { id: true, workerId: true, workDate: true, allocatedHours: true, worker: { select: { label: true, sharedId: true } } },
         orderBy: [{ workDate: 'asc' }, { id: 'asc' }]
       }),
       manage ? prisma.worker.findMany({
         where: { sharedId: { not: null } },
         select: {
-          sharedId: true, label: true, dailyCapacityHours: true,
-          skills: { select: { skill: { select: { name: true } } } },
+          id: true, sharedId: true, label: true, dailyCapacityHours: true,
+          skills: { select: { skillId: true, skill: { select: { name: true } } } },
           availability: { select: { workDate: true, availableHours: true }, orderBy: { workDate: 'asc' } }
         },
         orderBy: { sharedId: 'asc' }
@@ -151,7 +168,7 @@ router.get('/tasks/:taskId/workflow', async (req, res, next) => {
           taskId: task.id,
           OR: [
             { status: 'APPROVED', isCurrent: true },
-            { status: 'SUBMITTED', authorId: Number(req.actor.sub) }
+            { authorId: Number(req.actor.sub) }
           ]
         },
         select: {
@@ -185,12 +202,45 @@ router.get('/tasks/:taskId/workflow', async (req, res, next) => {
       select: { action: true, fromState: true, toState: true, reason: true, occurredAt: true,
         actor: { select: { loginLabel: true } } }, orderBy: { id: 'desc' }
     }) : []
+    const workerDayTotals = new Map()
+    if (manage && allocations.length) {
+      const sameDayAllocations = await prisma.allocation.findMany({
+        where: {
+          status: 'APPROVED',
+          OR: allocations.map(row => ({ workerId: row.workerId, workDate: row.workDate }))
+        },
+        select: { workerId: true, workDate: true, allocatedHours: true }
+      })
+      for (const row of sameDayAllocations) {
+        const key = `${row.workerId}:${row.workDate.toISOString().slice(0, 10)}`
+        workerDayTotals.set(key, Math.round(((workerDayTotals.get(key) || 0) + Number(row.allocatedHours)) * 100) / 100)
+      }
+    }
+    const latestSnapshot = baselines[0]?.tasks[0] || null
+    const workerById = new Map(workers.map(row => [row.id, row]))
+    const enrichedAllocations = allocations.map(({ workerId, ...row }) => {
+      if (!manage) return row
+      const workerRow = workerById.get(workerId)
+      const dateKey = row.workDate.toISOString().slice(0, 10)
+      const outsideApproved = !latestSnapshot || latestSnapshot.isMilestone || row.workDate < latestSnapshot.startDate || row.workDate > latestSnapshot.finishDate
+      const missingSkill = workerRow ? task.skills.some(reqSkill => !workerRow.skills.some(ws => ws.skillId === reqSkill.skillId)) : false
+      const availRow = workerRow?.availability.find(dayRow => dayRow.workDate.toISOString().slice(0, 10) === dateKey)
+      const cap = availRow && workerRow ? Math.min(Number(availRow.availableHours), Number(workerRow.dailyCapacityHours)) : null
+      const dayTotal = workerDayTotals.get(`${workerId}:${dateKey}`) || Number(row.allocatedHours)
+      const flags = [
+        ...(outsideApproved ? ['OUTSIDE_APPROVED_DATES'] : []),
+        ...(missingSkill ? ['SKILL_MISMATCH'] : []),
+        ...(!availRow ? ['AVAILABILITY_UNKNOWN'] : []),
+        ...(cap !== null && Math.round(dayTotal * 100) > Math.round(cap * 100) ? ['OVER_CAPACITY'] : [])
+      ]
+      return { ...row, flags }
+    })
     res.json({
       task: { ...task, skillNames: task.skills.map(row => row.skill.name) },
       baselines: baselines.map(({ tasks, dependencies, ...baseline }) => ({ ...baseline,
         taskSnapshot: tasks[0] || null,
         predecessorIds: dependencies.map(edge => taskRefById.get(edge.predecessorId) || String(edge.predecessorId))
-      })), allocations,
+      })), allocations: enrichedAllocations,
       workers: workers.map(row => ({
         sharedId: row.sharedId, label: row.label, dailyCapacityHours: Number(row.dailyCapacityHours),
         skills: row.skills.map(item => item.skill.name),
@@ -231,6 +281,9 @@ router.patch('/tasks/:taskId', async (req, res, next) => {
       // Validate dependencies and active assignments before writing the plan and its provenance together.
       const ids = await validateSkills(tx, req.body.skillIds ?? task.skills.map(row => row.skillId))
       const allocations = await tx.allocation.findMany({ where: { taskId: task.id, status: 'APPROVED' }, include: { worker: { include: { skills: true } } } })
+      if (proposed.isMilestone && allocations.length) {
+        throw bad(`Milestone status would exclude approved allocation ${allocations[0].id}. Cancel that allocation first.`)
+      }
       const mismatch = allocations.find(row => ids.some(id => !row.worker.skills.some(skill => skill.skillId === id)))
       if (mismatch) throw bad(`Required skills would exclude approved allocation ${mismatch.id}. Revise that allocation first.`)
       const predecessors = await validateDependencies(tx, task.projectId, task.id, predecessorIds, proposed)

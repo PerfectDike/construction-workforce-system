@@ -29,6 +29,16 @@ test('security headers and the CORS allowlist are enforced', async () => {
   expect(allowed.headers['content-security-policy']).toContain("default-src 'none'")
   expect(allowed.headers['x-powered-by']).toBeUndefined()
 
+  const otherLocalPort = await request(app).get('/api/health').set('Origin', 'http://localhost:5174')
+  expect(otherLocalPort.status).toBe(200)
+  expect(otherLocalPort.headers['access-control-allow-origin']).toBe('http://localhost:5174')
+
+  const sameHost = await request(app).post('/api/auth/login')
+    .set('Host', 'cws-demo.vercel.app')
+    .set('Origin', 'https://cws-demo.vercel.app')
+    .send({})
+  expect(sameHost.status).not.toBe(403)
+
   const denied = await request(app).get('/api/health').set('Origin', 'https://untrusted.example')
   expect(denied.status).toBe(403)
   expect(denied.body.error.code).toBe('CORS_DENIED')

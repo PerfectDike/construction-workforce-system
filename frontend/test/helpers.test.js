@@ -59,6 +59,8 @@ test('planning and assignment errors explain the affected work', async () => {
     })
     assert.match(friendlyError({ code: 'CIRCULAR_DEPENDENCY', details: { activities: [{ id: 'T101' }, { id: 'T102' }, { id: 'T101' }] } }), /T101 → T102 → T101/)
     assert.match(friendlyError({ code: 'ALLOCATION_HAS_UPDATES', details: { allocationId: 5, updateId: 9 } }), /Allocation #5 has site update #9/)
+    assert.match(friendlyError({ code: 'ALLOCATION_UNCHANGED' }), /Change the worker, work date, or hours/)
+    assert.match(friendlyError({ code: 'TASK_INACTIVE' }), /Reactivate it in Planning/)
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -71,6 +73,7 @@ test('formatRoleLabel and formatStatusLabel render consistent sentence-case labe
   assert.equal(formatStatusLabel('APPROVED'), 'Approved')
   assert.equal(formatStatusLabel('SUBMITTED'), 'Awaiting approval')
   assert.equal(formatStatusLabel('SUPERSEDED'), 'Superseded')
+  assert.equal(formatStatusLabel('REVISED'), 'Revised')
   assert.equal(formatStatusLabel('CANCELLED'), 'Cancelled')
 })
 

@@ -15,7 +15,7 @@ router.post('/site-updates', async (req, res, next) => {
     // Allocation-linked updates record hours; task-linked updates record progress only.
     const hasAllocation = Number.isInteger(allocationId) && allocationId > 0
     if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate || '')) throw fail(422, 'INVALID_DATE', 'Enter a valid work date')
-    if (hasAllocation && (typeof recordedHours !== 'number' || !Number.isFinite(recordedHours) || recordedHours < 0 || !Number.isInteger(recordedHours * 100))) {
+    if (hasAllocation && (typeof recordedHours !== 'number' || !Number.isFinite(recordedHours) || recordedHours < 0 || Math.abs(recordedHours * 100 - Math.round(recordedHours * 100)) > 0.000001)) {
       throw fail(422, 'INVALID_UPDATE', 'Enter non-negative recorded hours for an approved allocation')
     }
     if (!hasAllocation && (allocationId != null || recordedHours != null || !taskId)) {
@@ -100,6 +100,7 @@ router.post('/site-updates', async (req, res, next) => {
 router.post('/site-updates/:id/approve', async (req, res, next) => {
   try {
     const id = Number(req.params.id)
+    if (!Number.isInteger(id) || id < 1) throw fail(422, 'INVALID_UPDATE', 'Invalid update ID')
     const update = await prisma.siteUpdate.findUnique({ where: { id }, include: { task: true } })
     if (!update) throw fail(404, 'NOT_FOUND', 'Update not found')
     await requireProject(req.actor, update.task.projectId, ['PROJECT_MANAGER'])

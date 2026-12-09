@@ -4,7 +4,7 @@ const { requireAuth } = require('../middleware/auth')
 const { requireProject } = require('../middleware/project-access')
 const { studySummary, estimate } = require('../services/ml-inference')
 const router = express.Router()
-const ALLOWED_ROLES = ['ADMIN', 'PROJECT_MANAGER']
+const ALLOWED_ROLES = ['PROJECT_MANAGER']
 
 router.use(requireAuth)
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next() })
@@ -13,9 +13,14 @@ router.get('/ml/study-summary', async (req, res, next) => {
   try {
     const id = Number(req.actor.sub)
     if (!Number.isSafeInteger(id) || id < 1) return res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Invalid account' } })
-    const user = await prisma.user.findUnique({ where: { id }, select: { accountStatus: true, role: { select: { name: true } } } })
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { accountStatus: true, role: { select: { name: true } }, memberships: { select: { roleName: true } } }
+    })
     if (!user || user.accountStatus !== 'ACTIVE') return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Account is unavailable' } })
-    if (!ALLOWED_ROLES.includes(user.role?.name)) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'You do not have permission for this resource' } })
+    const hasAllowedRole = ALLOWED_ROLES.includes(user.role?.name) ||
+      (user.memberships || []).some(membership => ALLOWED_ROLES.includes(membership.roleName))
+    if (!hasAllowedRole) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'You do not have permission for this resource' } })
     res.json(studySummary())
   } catch (error) { next(error) }
 })

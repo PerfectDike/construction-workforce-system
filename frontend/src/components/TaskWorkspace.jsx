@@ -6,7 +6,7 @@ import { Workforce } from './Workforce.jsx'
 import { SiteUpdates } from './SiteUpdates.jsx'
 import { TaskReport } from './Reports.jsx'
 
-export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, section, reportBaselineId, onTasksChange, openWorkforce, openBaseline, openSite }) {
+export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, section, reportBaselineId, onTasksChange, onChangeSection, openWorkforce, openBaseline, openSite }) {
   const [workflow, setWorkflow] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,25 +52,36 @@ export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, secti
     {error && <StatusBanner kind="error" message={error} actionLabel="Refresh task" onAction={() => refresh().catch(err => setError(err.message))} />}
     {!workflow && !error && <TaskSkeleton />}
     {workflow && <>
-      <div className="task-navigation">
-        <button type="button" onClick={() => onSelectTask?.('')}><Icon name="prev" />All activities</button>
+      {(section !== 'reports' || tasks.length > 1) && <div className="task-navigation">
+        {section !== 'reports' && <button type="button" onClick={() => onSelectTask?.('')}><Icon name="prev" />All activities</button>}
         {tasks.length > 1 && <label className="task-switcher">Switch activity
           <select value={String(taskId)} onChange={event => onSelectTask?.(event.target.value)}>
-            {tasks.map(row => <option key={row.id} value={row.sharedId || String(row.id)}>{row.sharedId || row.taskCode} · {row.title}{row.status !== 'WORKING' ? ' (inactive)' : ''}</option>)}
+            {tasks
+              .filter(row => workflow.permissions.plan || row.status === 'WORKING' || String(row.sharedId || row.id) === String(taskId))
+              .map(row => <option key={row.id} value={row.sharedId || String(row.id)}>{row.sharedId || row.taskCode} · {row.title}{row.status !== 'WORKING' ? ' (inactive)' : ''}</option>)}
           </select>
         </label>}
-      </div>
+      </div>}
       <div className="task-header">
         <div>
           <h2>{workflow.task.sharedId ?? workflow.task.taskCode} · {workflow.task.title}</h2>
           <p>
-            {workflow.task.project.name} · Working dates {readableDay(workflow.task.startDate)} to {readableDay(workflow.task.finishDate)} ·{' '}
+            {workflow.task.project.name} ·{' '}
+            {!workflow.permissions.plan && workflow.baselines[0]?.taskSnapshot
+              ? `Approved dates ${readableDay(workflow.baselines[0].taskSnapshot.startDate)} to ${readableDay(workflow.baselines[0].taskSnapshot.finishDate)}`
+              : `Working dates ${readableDay(workflow.task.startDate)} to ${readableDay(workflow.task.finishDate)}`} ·{' '}
             <StatusBadge tone={workflow.task.status === 'WORKING' ? 'ok' : 'muted'}>
               {workflow.task.status === 'WORKING' ? 'Working' : 'Inactive'}
             </StatusBadge>
           </p>
         </div>
       </div>
+      {onChangeSection && <div className="task-section-tabs" role="group" aria-label="Activity workspace views">
+        {workflow.permissions.plan && <button type="button" aria-pressed={section === 'planning'} onClick={() => onChangeSection('planning')}>Planning</button>}
+        {workflow.permissions.allocate && <button type="button" aria-pressed={section === 'workforce'} onClick={() => onChangeSection('workforce')}>Workforce ({workflow.allocations.length})</button>}
+        {(workflow.permissions.submitHours || workflow.permissions.approveHours) && <button type="button" aria-pressed={section === 'site'} onClick={() => onChangeSection('site')}>Site updates ({workflow.updates.filter(u => u.status === 'SUBMITTED').length ? `${workflow.updates.filter(u => u.status === 'SUBMITTED').length} pending` : workflow.updates.length})</button>}
+        {workflow.baselines.length > 0 && <button type="button" aria-pressed={section === 'reports'} onClick={() => onChangeSection('reports')}>Activity report</button>}
+      </div>}
       {section === 'planning' && workflow.permissions.plan && <Planning workflow={workflow} tasks={tasks} busy={busy} mutate={mutate} openWorkforce={openWorkforce} openBaseline={openBaseline} token={session.token} />}
       {section === 'workforce' && <Workforce workflow={workflow} busy={busy} mutate={mutate} token={token} openBaseline={openBaseline} openSite={openSite} />}
       {section === 'site' && <SiteUpdates workflow={workflow} busy={busy} mutate={mutate} />}

@@ -87,7 +87,12 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
   const [csvNotice, setCsvNotice] = useState('')
   const [expandedEvidenceId, setExpandedEvidenceId] = useState('')
   const token = session.token
-  // The report preserves null as “Not reported”; source details let reviewers trace each measure.
+  const activeBaseline = (baselineId ? baselines.find(row => String(row.id) === String(baselineId)) : null) || baselines[0] || null
+  const earliestBaselineStart = (activeBaseline?.tasks || []).reduce((earliest, row) => {
+    const start = day(row.startDate)
+    return start && (!earliest || start < earliest) ? start : earliest
+  }, '')
+  const effectiveFrom = from || (earliestBaselineStart && earliestBaselineStart <= asOf ? earliestBaselineStart : '')
   const unassignedTaskCount = (baselines[0]?.tasks || []).filter(row => !row.isMilestone && projectTasks.some(task =>
     task.id === row.taskId && task.status === 'WORKING' && task.approvedAllocationCount === 0)).length
 
@@ -132,7 +137,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
     setError('')
     setLoading(true)
     const query = new URLSearchParams({ asOf })
-    if (from) query.set('from', from)
+    if (effectiveFrom) query.set('from', effectiveFrom)
     if (to) query.set('to', to)
     if (baselineId) query.set('baselineId', baselineId)
     try {
@@ -148,7 +153,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
     if (!projectId || !baselinesLoaded || !baselines.length) return
     const controller = new AbortController()
     const query = new URLSearchParams({ asOf })
-    if (mode === 'reports' && from) query.set('from', from)
+    if (effectiveFrom) query.set('from', effectiveFrom)
     if (mode === 'reports' && to) query.set('to', to)
     if (baselineId) query.set('baselineId', baselineId)
     setLoading(true)
@@ -157,7 +162,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
       .catch(err => { if (!controller.signal.aborted) { setReport(null); setError(err.message) } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [projectId, baselineId, asOf, from, to, mode, token, baselinesLoaded, baselines.length])
+  }, [projectId, baselineId, asOf, effectiveFrom, to, mode, token, baselinesLoaded, baselines.length])
 
   const q = searchQuery.trim().toLowerCase()
   const filteredTasks = report ? report.tasks.filter(row => {
@@ -178,11 +183,13 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
         <option value="">Latest approved version</option>
         {baselines.map(row => <option key={row.id} value={row.id}>Version {row.versionNo} · {day(row.approvedAt)}</option>)}
       </select></label>
-      <label>Report date<input type="date" value={asOf} onChange={event => { setAsOf(event.target.value) }} required /></label>
+      <label>Report date<input type="date" value={asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setAsOf(event.target.value) }} required /></label>
       {mode === 'reports' && <>
-        <label>Period start <span className="field-hint">(optional)</span><input type="date" value={from} max={to || asOf} onChange={event => { setFrom(event.target.value) }} /></label>
-        <label>Period end <span className="field-hint">(optional)</span><input type="date" value={to} min={from || undefined} max={asOf} onChange={event => { setTo(event.target.value) }} /></label>
+        <label>Period start <span className="field-hint">(defaults to schedule start)</span><input type="date" value={effectiveFrom} max={to || asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setFrom(event.target.value) }} /></label>
+        <label>Period end <span className="field-hint">(defaults to report date)</span><input type="date" value={to} min={effectiveFrom || undefined} max={asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setTo(event.target.value) }} /></label>
         <div className="report-actions-row">
+          {earliestBaselineStart && <button type="button" onClick={() => { setFrom(''); setTo('') }}>Full schedule to date</button>}
+          <button type="button" onClick={() => { setFrom(`${asOf.slice(0, 7)}-01`); setTo(asOf) }}>Report month only</button>
           {loading && <span className="inline-loading" role="status"><Spinner />Updating report...</span>}
           {report && <button type="button" onClick={downloadCsv}><Icon name="download" />Export CSV</button>}
         </div>
@@ -226,7 +233,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
         <div className="metric"><span>Planned hours</span><strong>{report.totals.plannedHours}</strong></div>
         <div className="metric"><span>Recorded hours</span><strong>{report.totals.recordedHours ?? 'Not reported'}</strong></div>
       </div>
-      <p className="explanation">Figures use approved records as of the report date. Activities without an approved progress update appear under &ldquo;No progress.&rdquo;</p>
+      {mode === 'reports' && <p className="explanation">Figures use approved records as of the report date.</p>}
 
       {mode === 'overview' && <div className="overview-list"><h3>Needs attention</h3>
         <ul>{report.tasks.filter(row => row.overdue || row.status === 'not_reported').map(row => <li key={row.taskId}>
@@ -280,7 +287,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
                   <div><dt>Planned</dt><dd>{row.plannedHours} h</dd></div>
                   <div><dt>Recorded</dt><dd>{row.recordedHours == null ? 'Not reported' : `${row.recordedHours} h`}</dd></div>
                 </dl>
-                <button type="button" className="mobile-report-open" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>
+                <button type="button" className="mobile-report-open" onClick={event => openTask(row.taskId, 'reports', event.currentTarget)}>
                   View activity<Icon name="arrowRight" />
                 </button>
               </article>
@@ -294,7 +301,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
               const evidenceOpen = expandedEvidenceId === row.taskId
               return <Fragment key={row.taskId}><tr>
                 <th scope="row" className="sticky-col">
-                  <button type="button" className="text-button" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>{row.taskId}</button>
+                  <button type="button" className="text-button" onClick={event => openTask(row.taskId, 'reports', event.currentTarget)}>{row.taskId}</button>
                   {' · '}
                   <ExpandableText text={row.title} limit={40} />
                 </th>

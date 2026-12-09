@@ -24,10 +24,13 @@ export function friendlyError(error) {
   }
   const messages = {
     SELF_DEPENDENCY: 'An activity cannot follow itself. Choose a different activity.',
+    TASK_INACTIVE: 'This activity is inactive. Reactivate it in Planning before assigning or editing worker hours.',
     OUTSIDE_APPROVED_DATES: 'Choose a work date inside this activity’s latest approved schedule. Milestones cannot receive worker hours.',
     SKILL_MISMATCH: 'This worker is missing a skill required for the activity. Choose another worker or review the required skills.',
     AVAILABILITY_UNKNOWN: 'No availability is recorded for this worker on this date. Set their availability before allocating hours.',
     OVER_CAPACITY: 'These hours exceed the worker’s remaining availability on this date. Reduce the hours or choose another worker or date.',
+    ALLOCATION_UNCHANGED: 'Change the worker, work date, or hours before saving.',
+    ALLOCATION_CHANGED: 'This assignment was already updated or cancelled. Refresh the activity to view the latest records.',
     ALLOCATION_HAS_UPDATES: details.updateId
       ? `Allocation #${details.allocationId} has site update #${details.updateId}. Review that update before changing or cancelling the assignment.`
       : 'This assignment has a site update. Review that update before changing or cancelling the assignment.',
@@ -54,6 +57,7 @@ const STATUS_LABELS = {
   REJECTED: 'Rejected',
   WITHDRAWN: 'Withdrawn',
   SUPERSEDED: 'Superseded',
+  REVISED: 'Revised',
   CANCELLED: 'Cancelled',
   WORKING: 'Working',
   INACTIVE: 'Inactive'

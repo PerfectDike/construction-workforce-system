@@ -1,3 +1,4 @@
+
 const express = require('express')
 const bcrypt = require('bcryptjs')
 const { randomBytes } = require('crypto')
@@ -16,7 +17,7 @@ router.post('/projects/:projectId/accounts', async (req, res, next) => {
       where: /^\d+$/.test(reference) ? { id: Number(reference) } : { sharedId: reference }
     })
     if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found' } })
-    await requireProject(req.actor, project.id, ['ADMIN', 'PROJECT_MANAGER'])
+    await requireProject(req.actor, project.id, ['ADMIN'])
     const loginLabel = typeof req.body.loginLabel === 'string' ? req.body.loginLabel.trim().toLowerCase() : ''
     const roleName = req.body.roleName
     const allowedEmail = process.env.NODE_ENV === 'production'

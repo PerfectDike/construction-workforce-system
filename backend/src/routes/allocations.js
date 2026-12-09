@@ -6,18 +6,20 @@ const { toDate } = require('../services/planning')
 const router = express.Router()
 router.use(requireAuth)
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code })
+const roundHours = value => Math.round(Number(value) * 100) / 100
+const hasAtMostTwoDecimals = value => Math.abs(value * 100 - Math.round(value * 100)) <= 0.000001
 
 function input(body) {
   const { workerId, workDate, hours } = body
   if (typeof workerId !== 'string' || !workerId.trim() ||
       !/^\d{4}-\d{2}-\d{2}$/.test(workDate || '') || typeof hours !== 'number' ||
-      !Number.isFinite(hours) || hours <= 0 || Math.abs(hours * 100 - Math.round(hours * 100)) > 0.000001) {
+      !Number.isFinite(hours) || hours <= 0 || !hasAtMostTwoDecimals(hours)) {
     throw fail(422, 'INVALID_ALLOCATION', 'A worker, task, date and positive hours with at most two decimal places are required')
   }
   let day
   try { day = toDate(workDate) } catch (_) { throw fail(422, 'INVALID_DATE', 'Enter a valid calendar date') }
   if (day.toISOString().slice(0, 10) !== workDate) throw fail(422, 'INVALID_DATE', 'Enter a valid calendar date')
-  return { workerId, day, hours }
+  return { workerId: workerId.trim(), day, hours: roundHours(hours) }
 }
 
 router.get('/tasks/:taskId/workforce-options', async (req, res, next) => {
@@ -25,7 +27,7 @@ router.get('/tasks/:taskId/workforce-options', async (req, res, next) => {
     const reference = req.params.taskId
     const task = await prisma.task.findUnique({
       where: /^\d+$/.test(reference) ? { id: Number(reference) } : { sharedId: reference },
-      include: { skills: true }
+      include: { skills: { include: { skill: true } } }
     })
     if (!task) throw fail(404, 'TASK_NOT_FOUND', 'Task not found')
     await requireProject(req.actor, task.projectId, ['PROJECT_MANAGER'])
@@ -35,34 +37,53 @@ router.get('/tasks/:taskId/workforce-options', async (req, res, next) => {
     let day
     try { day = toDate(req.query.date) } catch (_) { throw fail(422, 'INVALID_DATE', 'Enter a valid calendar date') }
     if (day.toISOString().slice(0, 10) !== req.query.date) throw fail(422, 'INVALID_DATE', 'Enter a valid calendar date')
+    let excludeId = null
+    if (req.query.excludeAllocationId !== undefined && req.query.excludeAllocationId !== '') {
+      excludeId = Number(req.query.excludeAllocationId)
+      if (!Number.isInteger(excludeId) || excludeId < 1) {
+        throw fail(422, 'INVALID_ALLOCATION', 'Invalid excluded allocation ID')
+      }
+    }
     const [baseline, workers] = await Promise.all([
       prisma.baseline.findFirst({ where: { projectId: task.projectId }, orderBy: { versionNo: 'desc' }, include: { tasks: true } }),
       prisma.worker.findMany({
         where: { sharedId: { not: null } }, include: {
           skills: true, availability: { where: { workDate: day } },
-          allocations: { where: { workDate: day, status: 'APPROVED' } }
+          allocations: { where: { workDate: day, status: 'APPROVED', ...(excludeId ? { id: { not: excludeId } } : {}) } }
         }, orderBy: { sharedId: 'asc' }
       })
     ])
     const planned = baseline?.tasks.find(row => row.taskId === task.id)
     const dateAllowed = !!planned && !planned.isMilestone && day >= planned.startDate && day <= planned.finishDate
+    const taskActive = task.status === 'WORKING'
     res.json({ taskId: task.sharedId || String(task.id), date: req.query.date,
       baselineId: baseline?.id || null,
       workers: workers.map(worker => {
-        const missingSkills = task.skills.filter(required => !worker.skills.some(skill => skill.skillId === required.skillId)).length
+        const missingSkillNames = task.skills
+          .filter(required => !worker.skills.some(skill => skill.skillId === required.skillId))
+          .map(required => required.skill.name)
         const available = worker.availability[0]
-        const committedHours = worker.allocations.reduce((sum, row) => sum + Number(row.allocatedHours), 0)
-        const capacity = available ? Math.min(Number(available.availableHours), Number(worker.dailyCapacityHours)) : null
-        const remainingHours = capacity === null ? null : Math.max(0, capacity - committedHours)
+        const dailyCapacityHours = roundHours(worker.dailyCapacityHours)
+        const committedHours = roundHours(worker.allocations.reduce((sum, row) => sum + Number(row.allocatedHours), 0))
+        const taskCommittedHours = roundHours(worker.allocations
+          .filter(row => row.taskId === task.id)
+          .reduce((sum, row) => sum + Number(row.allocatedHours), 0))
+        const capacity = available ? roundHours(Math.min(Number(available.availableHours), dailyCapacityHours)) : null
+        const remainingHours = capacity === null ? null : roundHours(Math.max(0, capacity - committedHours))
         const flags = [
+          ...(!taskActive ? ['TASK_INACTIVE'] : []),
           ...(!dateAllowed ? ['OUTSIDE_APPROVED_DATES'] : []),
-          ...(missingSkills ? ['SKILL_MISMATCH'] : []),
+          ...(missingSkillNames.length ? ['SKILL_MISMATCH'] : []),
           ...(!available ? ['AVAILABILITY_UNKNOWN'] : []),
-          ...(capacity !== null && committedHours > capacity ? ['OVER_CAPACITY'] : []),
+          ...(capacity !== null && Math.round(committedHours * 100) > Math.round(capacity * 100) ? ['OVER_CAPACITY'] : []),
           ...(remainingHours === 0 ? ['FULLY_ALLOCATED'] : [])
         ]
-        return { workerId: worker.sharedId, label: worker.label, availableHours: available ? Number(available.availableHours) : null,
-          committedHours, remainingHours, flags, eligible: flags.length === 0 }
+        return {
+          workerId: worker.sharedId, label: worker.label, dailyCapacityHours,
+          availableHours: available ? roundHours(available.availableHours) : null,
+          capacityHours: capacity, committedHours, taskCommittedHours, remainingHours,
+          missingSkills: missingSkillNames, flags, eligible: flags.length === 0
+        }
       })
     })
   } catch (error) { next(error) }
@@ -84,36 +105,127 @@ router.patch('/projects/:projectId/workers/:workerId/availability/:workDate', as
     const availableHours = req.body.availableHours
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
     if (typeof availableHours !== 'number' || !Number.isFinite(availableHours) || availableHours < 0 || availableHours > 24 ||
-        Math.abs(availableHours * 100 - Math.round(availableHours * 100)) > 0.000001) {
+        !hasAtMostTwoDecimals(availableHours)) {
       throw fail(422, 'INVALID_AVAILABILITY', 'Availability must be between 0 and 24 hours with at most two decimal places')
     }
     if (!reason) throw fail(422, 'REASON_REQUIRED', 'Give a reason for the availability change')
     const worker = await prisma.worker.findUnique({ where: { sharedId: req.params.workerId } })
     if (!worker) throw fail(404, 'WORKER_NOT_FOUND', 'Worker not found')
+    const normalizedAvailable = roundHours(availableHours)
     const result = await prisma.$transaction(async tx => {
       // Serialize availability changes with bookings; report affected assignments without cancelling them.
       await lockWorkers(tx, [worker.id])
       const availability = await tx.workerAvailability.upsert({
         where: { workerId_workDate: { workerId: worker.id, workDate: day } },
-        update: { availableHours }, create: { workerId: worker.id, workDate: day, availableHours }
+        update: { availableHours: normalizedAvailable }, create: { workerId: worker.id, workDate: day, availableHours: normalizedAvailable }
       })
       const allocations = await tx.allocation.findMany({
         where: { workerId: worker.id, workDate: day, status: 'APPROVED' },
         include: { task: { include: { project: true } } }, orderBy: { id: 'asc' }
       })
-      const allocatedHours = allocations.reduce((total, allocation) => total + Number(allocation.allocatedHours), 0)
-      const capacityHours = Math.min(availableHours, Number(worker.dailyCapacityHours))
-      const affected = allocatedHours > capacityHours
+      const allocatedHours = roundHours(allocations.reduce((total, allocation) => total + Number(allocation.allocatedHours), 0))
+      const capacityHours = roundHours(Math.min(normalizedAvailable, Number(worker.dailyCapacityHours)))
+      const affected = Math.round(allocatedHours * 100) > Math.round(capacityHours * 100)
       await tx.provenanceEvent.create({ data: {
         entityType: 'WorkerAvailability', entityId: availability.id, action: 'AVAILABILITY_CHANGED',
         actorId: Number(req.actor.sub), reason
       } })
       return {
-        workerId: worker.sharedId, workDate, availableHours: Number(availability.availableHours), capacityHours, allocatedHours, affected,
+        workerId: worker.sharedId, workDate, availableHours: roundHours(availability.availableHours), capacityHours, allocatedHours, affected,
         impactedAllocations: affected ? allocations.map(allocation => ({
           allocationId: allocation.id, taskId: allocation.task.sharedId, projectId: allocation.task.project.sharedId,
-          allocatedHours: Number(allocation.allocatedHours)
+          allocatedHours: roundHours(allocation.allocatedHours)
         })) : []
+      }
+    })
+    res.json(result)
+  } catch (error) { next(error) }
+})
+
+router.post('/projects/:projectId/workers/:workerId/availability-range', async (req, res, next) => {
+  try {
+    const reference = req.params.projectId
+    const project = await prisma.project.findUnique({
+      where: /^\d+$/.test(reference) ? { id: Number(reference) } : { sharedId: reference }
+    })
+    if (!project) throw fail(404, 'PROJECT_NOT_FOUND', 'Project not found')
+    await requireProject(req.actor, project.id, ['PROJECT_MANAGER'])
+    const { fromDate, toDate: endDateText, availableHours, weekdaysOnly = false } = req.body
+    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
+    if (typeof fromDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fromDate) ||
+        typeof endDateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(endDateText)) {
+      throw fail(422, 'INVALID_DATE', 'Enter valid start and end calendar dates')
+    }
+    let startDay, endDay
+    try {
+      startDay = toDate(fromDate)
+      endDay = toDate(endDateText)
+    } catch (_) {
+      throw fail(422, 'INVALID_DATE', 'Enter valid start and end calendar dates')
+    }
+    if (startDay.toISOString().slice(0, 10) !== fromDate || endDay.toISOString().slice(0, 10) !== endDateText || endDay < startDay) {
+      throw fail(422, 'INVALID_DATE', 'End date must not precede start date')
+    }
+    const spanDays = Math.round((endDay.valueOf() - startDay.valueOf()) / 86400000) + 1
+    if (spanDays > 62) throw fail(422, 'INVALID_DATE', 'Choose a range of up to 62 calendar days at a time')
+    if (typeof availableHours !== 'number' || !Number.isFinite(availableHours) || availableHours < 0 || availableHours > 24 ||
+        !hasAtMostTwoDecimals(availableHours)) {
+      throw fail(422, 'INVALID_AVAILABILITY', 'Availability must be between 0 and 24 hours with at most two decimal places')
+    }
+    if (!reason) throw fail(422, 'REASON_REQUIRED', 'Give a reason for the availability change')
+    const worker = await prisma.worker.findUnique({ where: { sharedId: req.params.workerId } })
+    if (!worker) throw fail(404, 'WORKER_NOT_FOUND', 'Worker not found')
+
+    const days = []
+    for (let ms = startDay.valueOf(); ms <= endDay.valueOf(); ms += 86400000) {
+      const current = new Date(ms)
+      const dow = current.getUTCDay()
+      if (weekdaysOnly && (dow === 0 || dow === 6)) continue
+      days.push(current)
+    }
+    if (!days.length) throw fail(422, 'INVALID_DATE', 'No matching weekdays fall inside the selected date range')
+
+    const normalizedAvailable = roundHours(availableHours)
+    const capacityHours = roundHours(Math.min(normalizedAvailable, Number(worker.dailyCapacityHours)))
+    const result = await prisma.$transaction(async tx => {
+      await lockWorkers(tx, [worker.id])
+      const impactedAllocations = []
+      for (const day of days) {
+        const availability = await tx.workerAvailability.upsert({
+          where: { workerId_workDate: { workerId: worker.id, workDate: day } },
+          update: { availableHours: normalizedAvailable },
+          create: { workerId: worker.id, workDate: day, availableHours: normalizedAvailable }
+        })
+        await tx.provenanceEvent.create({ data: {
+          entityType: 'WorkerAvailability', entityId: availability.id, action: 'AVAILABILITY_CHANGED',
+          actorId: Number(req.actor.sub), reason
+        } })
+        const allocations = await tx.allocation.findMany({
+          where: { workerId: worker.id, workDate: day, status: 'APPROVED' },
+          include: { task: { include: { project: true } } }, orderBy: { id: 'asc' }
+        })
+        const allocatedHours = roundHours(allocations.reduce((sum, row) => sum + Number(row.allocatedHours), 0))
+        if (Math.round(allocatedHours * 100) > Math.round(capacityHours * 100)) {
+          for (const allocation of allocations) {
+            impactedAllocations.push({
+              allocationId: allocation.id,
+              taskId: allocation.task.sharedId,
+              projectId: allocation.task.project.sharedId,
+              workDate: day.toISOString().slice(0, 10),
+              allocatedHours: roundHours(allocation.allocatedHours)
+            })
+          }
+        }
+      }
+      return {
+        workerId: worker.sharedId,
+        fromDate,
+        toDate: endDateText,
+        updatedCount: days.length,
+        availableHours: normalizedAvailable,
+        capacityHours,
+        affected: impactedAllocations.length > 0,
+        impactedAllocations
       }
     })
     res.json(result)
@@ -196,6 +308,10 @@ router.patch('/allocations/:id', async (req, res, next) => {
       await tx.$queryRaw`SELECT id FROM "Allocation" WHERE id = ${id} FOR UPDATE`
       const current = await tx.allocation.findUniqueOrThrow({ where: { id } })
       if (current.status !== 'APPROVED') throw fail(409, 'ALLOCATION_CHANGED', 'This allocation was already changed')
+      if (current.workerId === worker.id && current.workDate.valueOf() === values.day.valueOf() &&
+          Math.round(Number(current.allocatedHours) * 100) === Math.round(values.hours * 100)) {
+        throw fail(422, 'ALLOCATION_UNCHANGED', 'Change the worker, work date, or hours before saving')
+      }
       const activeUpdate = await tx.siteUpdate.findFirst({
         where: { allocationId: id, OR: [{ status: 'SUBMITTED' }, { status: 'APPROVED', isCurrent: true }] },
         select: { id: true }
