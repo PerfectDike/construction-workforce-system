@@ -32,15 +32,15 @@ export function TaskReport({ workflow, token, baselineId }) {
 
   return <section>
     <h3>Activity report</h3>
-    {!baselines.length && <p>Approve a project baseline to view the activity report.</p>}
-    {baselines.length > 0 && <p>Compare against the approved baseline and inspect source records below.</p>}
+    {!baselines.length && <p>Approve a project schedule to view the activity report.</p>}
+    {baselines.length > 0 && <p>Compare with the approved schedule and inspect the records behind the figures.</p>}
     {loading && <SkeletonLines count={4} label="Loading activity report" />}
     {error && <StatusBanner kind="error" message={error} actionLabel="Retry" onAction={() => setRetryTick(n => n + 1)} />}
     {baselines.length > 0 && report && <>
-      <p>Approved baseline version {report.baselineVersion}.</p>
+      <p>Approved schedule version {report.baselineVersion}.</p>
       <dl>
         <dt>Progress reported</dt><dd>{report.progressPercent == null ? 'Not reported' : `${report.progressPercent}%`}</dd>
-        <dt>Baseline finish</dt><dd>{day(report.baselineFinish) || 'Not in baseline'}</dd>
+        <dt>Approved finish date</dt><dd>{day(report.baselineFinish) || 'Not in approved schedule'}</dd>
         <dt>Actual finish</dt><dd>{day(report.actualFinish) || 'Not reported'}</dd>
         <dt>Finish variance</dt><dd>{report.finishVarianceDays == null ? 'Not available' : `${report.finishVarianceDays > 0 ? '+' : ''}${report.finishVarianceDays} calendar days`}</dd>
         <dt>Planned allocation hours</dt><dd>{report.plannedHours}</dd>
@@ -69,7 +69,7 @@ export function TaskReport({ workflow, token, baselineId }) {
   </section>
 }
 
-export function ProjectReports({ session, projectId, projectRole, openTask, openPlanning, openWorkforce, openSite, openReports, canManage, mode, baselineId, setBaselineId }) {
+export function ProjectReports({ session, projectId, projectRole, projectTasks = [], openTask, openPlanning, openWorkforce, openSite, openReports, canManage, mode, baselineId, setBaselineId }) {
   const [baselines, setBaselines] = useState([])
   const [baselinesLoaded, setBaselinesLoaded] = useState(false)
   const [baselineRetry, setBaselineRetry] = useState(0)
@@ -87,6 +87,9 @@ export function ProjectReports({ session, projectId, projectRole, openTask, open
   const [csvNotice, setCsvNotice] = useState('')
   const [expandedEvidenceId, setExpandedEvidenceId] = useState('')
   const token = session.token
+  // The report preserves null as “Not reported”; source details let reviewers trace each measure.
+  const unassignedTaskCount = (baselines[0]?.tasks || []).filter(row => !row.isMilestone && projectTasks.some(task =>
+    task.id === row.taskId && task.status === 'WORKING' && task.approvedAllocationCount === 0)).length
 
   useEffect(() => {
     if (!canManage || mode !== 'overview') return
@@ -168,23 +171,23 @@ export function ProjectReports({ session, projectId, projectRole, openTask, open
     <p className="eyebrow">{mode === 'overview' ? 'Project overview' : 'Reporting'}</p>
     <h2>{mode === 'overview' ? 'Schedule and hours at a glance' : 'Project schedule and hours'}</h2>
     {!baselinesLoaded ? <ReportSkeleton mode={mode} /> : !baselines.length && !error ? <div className="empty-state"><h3>No approved plan yet</h3>
-      <p>Approve a project plan to see schedule and hours measures.</p>
-      {canManage && <button type="button" onClick={openPlanning}><Icon name="arrowRight" />Open planning</button>}
-    </div> : baselines.length > 0 && <form className="report-controls" onSubmit={loadReport}>
-      <label>Approved baseline<select value={baselineId} onChange={event => { setBaselineId(event.target.value) }}>
-        <option value="">Latest approved baseline</option>
+      <p>Approve a project schedule to see schedule and hours measures.</p>
+      {canManage && <button type="button" onClick={openPlanning}><Icon name="arrowRight" />Plan activities</button>}
+    </div> : baselines.length > 0 && <div className="report-controls">
+      <label>Approved schedule<select value={baselineId} onChange={event => { setBaselineId(event.target.value) }}>
+        <option value="">Latest approved version</option>
         {baselines.map(row => <option key={row.id} value={row.id}>Version {row.versionNo} · {day(row.approvedAt)}</option>)}
       </select></label>
       <label>Report date<input type="date" value={asOf} onChange={event => { setAsOf(event.target.value) }} required /></label>
       {mode === 'reports' && <>
-        <label>Period start <span className="field-hint">(optional)</span><input type="date" value={from} onChange={event => { setFrom(event.target.value) }} /></label>
-        <label>Period end <span className="field-hint">(optional)</span><input type="date" value={to} onChange={event => { setTo(event.target.value) }} /></label>
+        <label>Period start <span className="field-hint">(optional)</span><input type="date" value={from} max={to || asOf} onChange={event => { setFrom(event.target.value) }} /></label>
+        <label>Period end <span className="field-hint">(optional)</span><input type="date" value={to} min={from || undefined} max={asOf} onChange={event => { setTo(event.target.value) }} /></label>
         <div className="report-actions-row">
-          <button type="submit" disabled={loading} aria-busy={loading}>{loading ? <Spinner /> : <Icon name="refresh" />}{loading ? 'Refreshing...' : 'Refresh report'}</button>
+          {loading && <span className="inline-loading" role="status"><Spinner />Updating report...</span>}
           {report && <button type="button" onClick={downloadCsv}><Icon name="download" />Export CSV</button>}
         </div>
       </>}
-    </form>}
+    </div>}
     {error && <StatusBanner kind="error" message={error} actionLabel="Retry" onAction={() => baselines.length ? loadReport() : setBaselineRetry(n => n + 1)} />}
     {baselinesLoaded && loading && !report && <ReportSkeleton mode={mode} />}
     {report && <div className={`report-body${loading ? ' is-refreshing' : ''}`}>
@@ -195,9 +198,9 @@ export function ProjectReports({ session, projectId, projectRole, openTask, open
           <strong>Next: review site updates</strong>
           <p>{pendingUpdates.length} update{pendingUpdates.length === 1 ? '' : 's'} await a manager's decision. Approved updates appear in reports.</p>
           <button type="button" onClick={openSite}><Icon name="arrowRight" />Review updates</button>
-        </> : canManage && report.totals.plannedHours === 0 ? <>
+        </> : canManage && unassignedTaskCount > 0 ? <>
           <strong>Next: allocate workers</strong>
-          <p>The schedule is approved. Open an activity and assign an available worker within its approved dates.</p>
+          <p>{unassignedTaskCount} approved work {unassignedTaskCount === 1 ? 'activity still needs' : 'activities still need'} a worker assignment.</p>
           <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Open workforce</button>
         </> : canManage && report.tasks.every(row => row.status === 'not_reported') ? <>
           <strong>Next: wait for a site update</strong>

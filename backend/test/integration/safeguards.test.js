@@ -5,6 +5,7 @@ const dbSuite = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip
 
 dbSuite('database safeguards against direct writes', () => {
   afterAll(async () => prisma.$disconnect())
+  // Bypass the API with direct writes to verify database constraints protect approved records too.
   test('rejects invalid dates, baseline changes, invalid hours and approval bypasses', async () => {
     const login = await request(app).post('/api/auth/login')
       .send({ loginLabel: 'morgan.ellis@example.test', password: 'DemoPass123!' })

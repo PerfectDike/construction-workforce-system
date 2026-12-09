@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { call, day } from '../api.js'
+import { call, readableDay } from '../api.js'
 import { Icon, StatusBadge, StatusBanner, TaskSkeleton } from './UiPrimitives.jsx'
 import { Planning } from './Planning.jsx'
 import { Workforce } from './Workforce.jsx'
 import { SiteUpdates } from './SiteUpdates.jsx'
 import { TaskReport } from './Reports.jsx'
 
-export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, section, reportBaselineId, onTasksChange, openWorkforce, openBaseline }) {
+export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, section, reportBaselineId, onTasksChange, openWorkforce, openBaseline, openSite }) {
   const [workflow, setWorkflow] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -36,6 +36,7 @@ export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, secti
       if (/^\/(?:projects\/[^/]+\/tasks|tasks\/[^/]+(?:\/inactivate|\/reactivate)?|allocations|site-updates)/.test(url)) {
         onTasksChange?.()
       }
+      // A successful write stays successful even if the follow-up refresh fails.
       try {
         await refresh()
       } catch (err) {
@@ -51,29 +52,27 @@ export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, secti
     {error && <StatusBanner kind="error" message={error} actionLabel="Refresh task" onAction={() => refresh().catch(err => setError(err.message))} />}
     {!workflow && !error && <TaskSkeleton />}
     {workflow && <>
+      <div className="task-navigation">
+        <button type="button" onClick={() => onSelectTask?.('')}><Icon name="prev" />All activities</button>
+        {tasks.length > 1 && <label className="task-switcher">Switch activity
+          <select value={String(taskId)} onChange={event => onSelectTask?.(event.target.value)}>
+            {tasks.map(row => <option key={row.id} value={row.sharedId || String(row.id)}>{row.sharedId || row.taskCode} · {row.title}{row.status !== 'WORKING' ? ' (inactive)' : ''}</option>)}
+          </select>
+        </label>}
+      </div>
       <div className="task-header">
         <div>
           <h2>{workflow.task.sharedId ?? workflow.task.taskCode} · {workflow.task.title}</h2>
           <p>
-            {workflow.task.project.name} · Working dates {day(workflow.task.startDate)} to {day(workflow.task.finishDate)} ·{' '}
+            {workflow.task.project.name} · Working dates {readableDay(workflow.task.startDate)} to {readableDay(workflow.task.finishDate)} ·{' '}
             <StatusBadge tone={workflow.task.status === 'WORKING' ? 'ok' : 'muted'}>
               {workflow.task.status === 'WORKING' ? 'Working' : 'Inactive'}
             </StatusBadge>
           </p>
         </div>
-        {tasks.length > 0 && (() => {
-          const idx = tasks.findIndex(row => (row.sharedId || String(row.id)) === String(taskId))
-          const prev = idx > 0 ? tasks[idx - 1] : null
-          const next = idx >= 0 && idx < tasks.length - 1 ? tasks[idx + 1] : null
-          return <div className="task-stepper">
-            <button type="button" onClick={() => onSelectTask?.('')}><Icon name="list" />All activities</button>
-            <button type="button" disabled={!prev} onClick={() => prev && onSelectTask?.(prev.sharedId || String(prev.id))}><Icon name="prev" />Previous</button>
-            <button type="button" disabled={!next} onClick={() => next && onSelectTask?.(next.sharedId || String(next.id))}>Next<Icon name="next" /></button>
-          </div>
-        })()}
       </div>
-      {section === 'planning' && workflow.permissions.plan && <Planning workflow={workflow} busy={busy} mutate={mutate} openWorkforce={openWorkforce} token={session.token} />}
-      {section === 'workforce' && <Workforce workflow={workflow} busy={busy} mutate={mutate} token={token} openBaseline={openBaseline} />}
+      {section === 'planning' && workflow.permissions.plan && <Planning workflow={workflow} tasks={tasks} busy={busy} mutate={mutate} openWorkforce={openWorkforce} openBaseline={openBaseline} token={session.token} />}
+      {section === 'workforce' && <Workforce workflow={workflow} busy={busy} mutate={mutate} token={token} openBaseline={openBaseline} openSite={openSite} />}
       {section === 'site' && <SiteUpdates workflow={workflow} busy={busy} mutate={mutate} />}
       {section === 'reports' && workflow.task.sharedId && <TaskReport workflow={workflow} token={token} baselineId={reportBaselineId} />}
       {section === 'planning' && !workflow.permissions.plan && <p>Your project role cannot change the working plan.</p>}

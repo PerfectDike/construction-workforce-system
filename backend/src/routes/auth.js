@@ -2,25 +2,28 @@ const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const { createHash, randomBytes } = require('crypto')
 const { prisma } = require('../db')
-const { captureMail } = require('../services/test-mail')
+const { sendMail } = require('../services/mail')
 const recoveryRequests = new Map()
 const genericRecoveryMessage = 'If the account exists, password reset instructions have been prepared.'
 const hashToken = token => createHash('sha256').update(token).digest('hex')
 
 async function login(req, res, next) {
   try {
+    // Normalise the email before looking it up so sign-in is not case-sensitive.
     const loginLabel = typeof req.body?.loginLabel === 'string' ? req.body.loginLabel.trim().toLowerCase() : ''
     const password = req.body?.password
     if (!loginLabel || typeof password !== 'string') {
       return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid sign-in details' } })
     }
     const user = await prisma.user.findUnique({ where: { loginLabel }, include: { role: true } })
+    // Use one generic response for missing, inactive and invalid-password accounts.
     if (!user || user.accountStatus !== 'ACTIVE' || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid sign-in details' } })
     }
     if (!process.env.JWT_SECRET) {
       throw new Error('Authentication secret is not configured')
     }
+    // The signed token carries the user ID and role used by protected API routes.
     const token = jwt.sign({ sub: user.id, role: user.role.name }, process.env.JWT_SECRET, { expiresIn: '1h' })
     return res.json({ token, user: { id: user.id, loginLabel: user.loginLabel, role: user.role.name } })
   } catch (error) { next(error) }
@@ -52,7 +55,7 @@ async function requestRecovery(req, res, next) {
           throw new Error('Recovery URL must use HTTPS in production')
         }
         resetLink.searchParams.set('resetToken', token)
-        await captureMail({ to: user.recoveryContact || user.loginLabel, kind: 'password-reset', link: resetLink.toString() })
+        await sendMail({ to: user.recoveryContact || user.loginLabel, kind: 'password-reset', link: resetLink.toString() })
         await prisma.provenanceEvent.create({ data: {
           entityType: 'User', entityId: user.id, action: 'RECOVERY_REQUESTED',
           actorId: user.id
@@ -89,7 +92,7 @@ async function resetPassword(req, res, next) {
       } })
       return saved
     })
-    await captureMail({ to: user.recoveryContact || user.loginLabel, kind: 'password-reset-complete' })
+    await sendMail({ to: user.recoveryContact || user.loginLabel, kind: 'password-reset-complete' })
     res.json({ message: 'Password reset. You can sign in with the new password.' })
   } catch (error) { next(error) }
 }

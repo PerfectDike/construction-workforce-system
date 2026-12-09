@@ -4,7 +4,7 @@ const { randomBytes } = require('crypto')
 const { prisma } = require('../db')
 const { requireAuth } = require('../middleware/auth')
 const { requireProject } = require('../middleware/project-access')
-const { captureMail } = require('../services/test-mail')
+const { sendMail } = require('../services/mail')
 
 const router = express.Router()
 router.use(requireAuth)
@@ -17,12 +17,15 @@ router.post('/projects/:projectId/accounts', async (req, res, next) => {
     })
     if (!project) return res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: 'Project not found' } })
     await requireProject(req.actor, project.id, ['ADMIN', 'PROJECT_MANAGER'])
-    if (process.env.NODE_ENV === 'production') throw Object.assign(new Error('Account invitation needs a mail transport'), { status: 503 })
     const loginLabel = typeof req.body.loginLabel === 'string' ? req.body.loginLabel.trim().toLowerCase() : ''
     const roleName = req.body.roleName
-    if (!/^[a-z0-9._%+-]+@example\.test$/.test(loginLabel) ||
+    const allowedEmail = process.env.NODE_ENV === 'production'
+      ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginLabel)
+      : /^[a-z0-9._%+-]+@example\.test$/.test(loginLabel)
+    if (!allowedEmail || loginLabel.length > 254 ||
         !['PROJECT_MANAGER', 'SITE_OFFICER', 'VIEWER'].includes(roleName)) {
-      return res.status(422).json({ error: { code: 'INVALID_ACCOUNT', message: 'Enter an @example.test email address and choose a project role' } })
+      const emailHelp = process.env.NODE_ENV === 'production' ? 'valid email address' : '@example.test email address'
+      return res.status(422).json({ error: { code: 'INVALID_ACCOUNT', message: `Enter a ${emailHelp} and choose a project role` } })
     }
     const existing = await prisma.user.findUnique({ where: { loginLabel } })
     if (existing) return res.status(409).json({ error: { code: 'ACCOUNT_EXISTS', message: 'Account already exists' } })
@@ -39,7 +42,7 @@ router.post('/projects/:projectId/accounts', async (req, res, next) => {
       } })
       return created
     })
-    await captureMail({ to: loginLabel, kind: 'account-invite', projectId: project.sharedId || project.id, temporaryPassword })
+    await sendMail({ to: loginLabel, kind: 'account-invite', projectId: project.sharedId || project.id, temporaryPassword })
     res.status(201).json({ id: user.id, loginLabel, projectId: project.sharedId || project.id, roleName })
   } catch (error) { next(error) }
 })

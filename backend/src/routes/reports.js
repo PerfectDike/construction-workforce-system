@@ -32,6 +32,7 @@ router.get('/reports/tasks/:taskId', async (req, res, next) => {
     const finished = updates.filter(row => row.actualFinishDate).at(-1)
     const latestProgress = updates.filter(row => row.progressPercent !== null).at(-1)
     const progressPercent = finished ? (finished.progressPercent ?? 100) : (latestProgress?.progressPercent ?? null)
+    // Keep an explicit zero distinct from no submitted hours; the latter remains null.
     const recorded = updates.filter(row => row.recordedHours !== null)
     res.json({ taskId: task.sharedId || String(task.id), baselineId: baseline.id, baselineVersion: baseline.versionNo,
       baselineFinish: planned?.finishDate ?? null, actualFinish: finished?.actualFinishDate ?? null,
@@ -60,6 +61,7 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
     if (from > to) throw fail(422, 'INVALID_PERIOD', 'Period start must not follow period end')
     if (to > reportDate) throw fail(422, 'INVALID_PERIOD', 'Period end must not follow the report date')
     let baseline
+    // Use a requested baseline when supplied; otherwise report against the latest approved version.
     if (req.query.baselineId) {
       const id = Number(req.query.baselineId)
       if (!Number.isInteger(id) || id < 1) throw fail(422, 'INVALID_BASELINE', 'Invalid baseline')
@@ -70,6 +72,7 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
       })
     }
     if (!baseline) throw fail(404, 'BASELINE_NOT_FOUND', 'Approved baseline not found')
+    // Load independent report sources together to reduce response time.
     const [tasks, allocations, updates] = await Promise.all([
       prisma.task.findMany({ where: { projectId: project.id }, orderBy: { taskCode: 'asc' } }),
       prisma.allocation.findMany({
@@ -84,6 +87,7 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
     const plannedById = new Map(baseline.tasks.map(row => [row.taskId, row]))
     const rows = tasks.map(task => {
       const planned = plannedById.get(task.id) || null
+      // Only approved current updates contribute to the official progress result.
       const taskUpdates = updates.filter(row => row.taskId === task.id)
       const periodUpdates = taskUpdates.filter(row => row.workDate >= from && row.workDate <= to && row.recordedHours !== null)
       const taskAllocations = allocations.filter(row => row.taskId === task.id)
@@ -92,6 +96,7 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
       const progressPercent = finished ? (finished.progressPercent ?? 100) : (latestProgress?.progressPercent ?? null)
       const hasStatus = taskUpdates.some(row => row.progressPercent !== null)
       const status = finished ? 'finished' : hasStatus ? 'unfinished' : 'not_reported'
+      // Null means no report exists for this period; zero is a measured value.
       return {
         taskId: task.sharedId || String(task.id), taskCode: task.taskCode,
         title: planned?.title || task.title, baselineStatus: planned ? 'included' : 'new',

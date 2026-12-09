@@ -3,7 +3,6 @@ const path = require('path')
 const { randomUUID } = require('crypto')
 
 async function captureMail(message) {
-  if (process.env.NODE_ENV === 'production') throw new Error('A real mail transport is required in production')
   const directory = process.env.TEST_MAILBOX_DIR || path.join(process.cwd(), '.test-mail')
   await fs.mkdir(directory, { recursive: true })
   const filename = path.join(directory, `${Date.now()}-${randomUUID()}.json`)

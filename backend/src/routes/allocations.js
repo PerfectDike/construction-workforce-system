@@ -91,6 +91,7 @@ router.patch('/projects/:projectId/workers/:workerId/availability/:workDate', as
     const worker = await prisma.worker.findUnique({ where: { sharedId: req.params.workerId } })
     if (!worker) throw fail(404, 'WORKER_NOT_FOUND', 'Worker not found')
     const result = await prisma.$transaction(async tx => {
+      // Serialize availability changes with bookings; report affected assignments without cancelling them.
       await lockWorkers(tx, [worker.id])
       const availability = await tx.workerAvailability.upsert({
         where: { workerId_workDate: { workerId: worker.id, workDate: day } },
@@ -120,6 +121,7 @@ router.patch('/projects/:projectId/workers/:workerId/availability/:workDate', as
 })
 
 async function lockWorkers(tx, ids) {
+  // Lock workers in a stable order so concurrent multi-worker edits cannot deadlock.
   for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
     await tx.$queryRaw`SELECT id FROM "Worker" WHERE id = ${id} FOR NO KEY UPDATE`
   }
@@ -127,6 +129,7 @@ async function lockWorkers(tx, ids) {
 
 async function check(tx, { worker, task, day, hours, excludeId }) {
   if (task.status !== 'WORKING') throw fail(422, 'TASK_INACTIVE', 'Cannot allocate work to an inactive task')
+  // Use the latest approved baseline as the permitted work-date window.
   const baseline = await tx.baseline.findFirst({
     where: { projectId: task.projectId }, orderBy: { versionNo: 'desc' }, include: { tasks: true }
   })
@@ -138,6 +141,7 @@ async function check(tx, { worker, task, day, hours, excludeId }) {
   if (task.skills.some(skill => !skills.some(row => row.skillId === skill.skillId))) {
     throw fail(422, 'SKILL_MISMATCH', 'Worker lacks a required skill')
   }
+  // Availability is date-specific and may be lower than the worker's normal capacity.
   const availability = await tx.workerAvailability.findUnique({
     where: { workerId_workDate: { workerId: worker.id, workDate: day } }
   })
@@ -147,6 +151,7 @@ async function check(tx, { worker, task, day, hours, excludeId }) {
     _sum: { allocatedHours: true }
   })
   const capacity = Math.min(Number(availability.availableHours), Number(worker.dailyCapacityHours))
+  // Include existing approved allocations to prevent double-booking across projects.
   if (Math.round((Number(sum._sum.allocatedHours || 0) + hours) * 100) > Math.round(capacity * 100)) {
     throw fail(422, 'OVER_CAPACITY', 'The worker does not have enough available hours')
   }
@@ -166,6 +171,7 @@ router.post('/allocations', async (req, res, next) => {
     const worker = await prisma.worker.findUnique({ where: { sharedId: values.workerId } })
     if (!worker) throw fail(404, 'WORKER_NOT_FOUND', 'Worker not found')
     const saved = await prisma.$transaction(async tx => {
+      // Hold the worker row lock until validation and insertion commit, preventing capacity races.
       await lockWorkers(tx, [worker.id])
       await check(tx, { worker, task, ...values })
       return tx.allocation.create({ data: { workerId: worker.id, taskId: task.id, workDate: values.day, allocatedHours: values.hours } })
@@ -195,7 +201,9 @@ router.patch('/allocations/:id', async (req, res, next) => {
         select: { id: true }
       })
       if (activeUpdate) {
-        throw fail(409, 'ALLOCATION_HAS_UPDATES', 'Reject or withdraw linked site updates before changing this allocation')
+        throw Object.assign(fail(409, 'ALLOCATION_HAS_UPDATES', 'Reject or withdraw linked site updates before changing this allocation'), {
+          details: { allocationId: id, updateId: activeUpdate.id }
+        })
       }
       await lockWorkers(tx, [current.workerId, worker.id])
       await check(tx, { worker, task: original.task, ...values, excludeId: id })
@@ -232,7 +240,9 @@ router.post('/allocations/:id/cancel', async (req, res, next) => {
         select: { id: true }
       })
       if (activeUpdate) {
-        throw fail(409, 'ALLOCATION_HAS_UPDATES', 'Reject or withdraw linked site updates before cancelling this allocation')
+        throw Object.assign(fail(409, 'ALLOCATION_HAS_UPDATES', 'Reject or withdraw linked site updates before cancelling this allocation'), {
+          details: { allocationId: id, updateId: activeUpdate.id }
+        })
       }
       await lockWorkers(tx, [current.workerId])
       const saved = await tx.allocation.update({ where: { id }, data: { status: 'CANCELLED', reason } })

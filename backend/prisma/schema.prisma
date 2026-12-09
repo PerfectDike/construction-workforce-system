@@ -49,6 +49,7 @@ model Project {
 }
 
 model Task {
+  // sharedId is the public activity reference displayed by the application.
   sharedId String? @unique
   id Int @id @default(autoincrement())
   projectId Int
@@ -59,7 +60,9 @@ model Task {
   finishDate DateTime @db.Date
   isMilestone Boolean @default(false)
   status TaskStatus @default(WORKING)
+  // Restrict deletion while the task still belongs to an operational project.
   project Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  // These named self-relations preserve predecessor and successor directions.
   predecessors TaskDependency[] @relation("SuccessorDependencies")
   successors TaskDependency[] @relation("PredecessorDependencies")
   skills TaskSkill[]
@@ -80,6 +83,7 @@ model TaskDependency {
   @@id([predecessorId, successorId])
 }
 
+// Approved versions snapshot the plan; migrations seal snapshots against later writes.
 model Baseline {
   id Int @id @default(autoincrement())
   projectId Int
@@ -148,6 +152,7 @@ model WorkerSkill {
   skill Skill @relation(fields: [skillId], references: [id], onDelete: Restrict)
   @@id([workerId, skillId])
 }
+// Dated availability is checked alongside skills and daily capacity before allocation.
 model WorkerAvailability {
   id Int @id @default(autoincrement())
   workerId Int
@@ -156,6 +161,7 @@ model WorkerAvailability {
   worker Worker @relation(fields: [workerId], references: [id], onDelete: Restrict)
   @@unique([workerId, workDate])
 }
+// Replacements link new assignments to prior rows so edits preserve allocation history.
 model Allocation {
   id Int @id @default(autoincrement())
   workerId Int
@@ -195,6 +201,7 @@ model User {
   recoveryCodes RecoveryCode[]
   events ProvenanceEvent[]
 }
+// A user's role can vary by project; API routes resolve this membership before access.
 model ProjectMembership {
   roleName RoleName?
   userId Int
@@ -203,6 +210,7 @@ model ProjectMembership {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   @@id([userId, projectId])
 }
+// Corrections supersede earlier entries; migrations enforce approval and progress/hour invariants.
 model SiteUpdate {
   entryKey String?
   id Int @id @default(autoincrement())
@@ -237,6 +245,7 @@ model RecoveryCode {
   usedAt DateTime?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+// Audit events are append-only; a database trigger blocks update and delete operations.
 model ProvenanceEvent {
   id Int @id @default(autoincrement())
   entityType String

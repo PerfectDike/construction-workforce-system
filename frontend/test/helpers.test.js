@@ -5,11 +5,13 @@ import {
   buildProjectCsv,
   call,
   day,
+  friendlyError,
   formatHashState,
   formatRoleLabel,
   formatStatusLabel,
   parseHashState,
   planChangeSummary,
+  readableDay,
   safeCsvCell,
   validateNewTask,
   validateWorkingPlan,
@@ -32,10 +34,34 @@ test('API errors hide HTML error pages while preserving structured validation me
 
 test('day and validDay validate strict YYYY-MM-DD calendar dates', () => {
   assert.equal(day('2026-11-04T00:00:00.000Z'), '2026-11-04')
+  assert.equal(readableDay('2026-11-04T00:00:00.000Z'), '4 Nov 2026')
+  assert.equal(readableDay('2026-02-30'), '')
   assert.equal(day(null), '')
   assert.equal(validDay('2026-11-04'), true)
   assert.equal(validDay('2026-02-30'), false)
   assert.equal(validDay('2026-11-4'), false)
+})
+
+test('planning and assignment errors explain the affected work', async () => {
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 422, text: async () => JSON.stringify({ error: {
+      code: 'DEPENDENCY_DATE_CONFLICT', message: 'A successor starts before its predecessor permits',
+      details: {
+        predecessor: { id: 'T101', title: 'Site setup', finishDate: '2026-11-03' },
+        successor: { id: 'T102', title: 'Drainage', startDate: '2026-11-03' },
+        earliestStart: '2026-11-04'
+      }
+    } }) })
+    await assert.rejects(call('/tasks/T102'), error => {
+      assert.match(friendlyError(error), /T102.*4 Nov 2026/)
+      return true
+    })
+    assert.match(friendlyError({ code: 'CIRCULAR_DEPENDENCY', details: { activities: [{ id: 'T101' }, { id: 'T102' }, { id: 'T101' }] } }), /T101 → T102 → T101/)
+    assert.match(friendlyError({ code: 'ALLOCATION_HAS_UPDATES', details: { allocationId: 5, updateId: 9 } }), /Allocation #5 has site update #9/)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('formatRoleLabel and formatStatusLabel render consistent sentence-case labels', () => {

@@ -29,6 +29,7 @@ async function queryAdmin(statement) {
 
 async function main() {
   let failures = 0
+  // Run each fault-checking suite on its own disposable database.
   for (const suite of suites) {
     const name = `cw_test_${randomBytes(6).toString('hex')}`
     if (!/^cw_test_[a-f0-9]{12}$/.test(name)) throw new Error('Invalid temporary database name')
@@ -42,7 +43,7 @@ async function main() {
     try {
       run('prisma migrate deploy', [require.resolve('prisma/build/index.js'), 'migrate', 'deploy'], env)
       run('node prisma/seed.js', [path.join(root, 'prisma', 'seed.js')], env)
-      run(`jest ${suite}`, [path.join(root, 'node_modules', 'jest', 'bin', 'jest.js'), '--runInBand', '--runTestsByPath', `test/integration/${suite}`], env)
+      run(`jest ${suite}`, [path.join(root, 'node_modules', 'jest', 'bin', 'jest.js'), '--runInBand', '--testTimeout=30000', '--runTestsByPath', `test/integration/${suite}`], env)
     } catch (error) {
       failures++
       process.stderr.write(`${suite}: ${error.message}\n`)

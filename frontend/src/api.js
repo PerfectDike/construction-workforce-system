@@ -2,6 +2,45 @@ const api = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL
 
 export const day = value => value?.slice(0, 10) ?? ''
 
+export function readableDay(value) {
+  const iso = day(value)
+  if (!validDay(iso)) return ''
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${iso}T00:00:00Z`))
+}
+
+export function friendlyError(error) {
+  const details = error?.details || {}
+  if (error?.code === 'DEPENDENCY_DATE_CONFLICT' && details.predecessor && details.successor) {
+    const before = details.predecessor
+    const after = details.successor
+    return `${after.id} · ${after.title} starts on ${readableDay(after.startDate)}, but it follows ${before.id} · ${before.title}, which finishes on ${readableDay(before.finishDate)}. Start ${after.id} on ${readableDay(details.earliestStart)} or later, or change the activity order.`
+  }
+  if (error?.code === 'CIRCULAR_DEPENDENCY') {
+    const route = details.activities?.map(row => row.id).join(' → ')
+    return route
+      ? `These activities would depend on each other in a loop: ${route}. Remove one “Must follow” link so there is a clear first activity.`
+      : 'These activities would depend on each other in a loop. Remove one “Must follow” link so there is a clear first activity.'
+  }
+  const messages = {
+    SELF_DEPENDENCY: 'An activity cannot follow itself. Choose a different activity.',
+    OUTSIDE_APPROVED_DATES: 'Choose a work date inside this activity’s latest approved schedule. Milestones cannot receive worker hours.',
+    SKILL_MISMATCH: 'This worker is missing a skill required for the activity. Choose another worker or review the required skills.',
+    AVAILABILITY_UNKNOWN: 'No availability is recorded for this worker on this date. Set their availability before allocating hours.',
+    OVER_CAPACITY: 'These hours exceed the worker’s remaining availability on this date. Reduce the hours or choose another worker or date.',
+    ALLOCATION_HAS_UPDATES: details.updateId
+      ? `Allocation #${details.allocationId} has site update #${details.updateId}. Review that update before changing or cancelling the assignment.`
+      : 'This assignment has a site update. Review that update before changing or cancelling the assignment.',
+    DUPLICATE_UPDATE: details.updateId
+      ? `Update #${details.updateId} is already ${details.status === 'SUBMITTED' ? 'awaiting approval' : 'approved'} for this work. Review it before submitting another entry.`
+      : 'An update for this work is already pending or approved. Review it before submitting another entry.',
+    STALE_CORRECTION: 'The entry you chose has changed. Refresh the site updates and choose the current approved entry.',
+    INVALID_CORRECTION: 'Choose a current approved entry for the same activity and work date to correct.',
+    BASELINE_UNCHANGED: 'The working schedule has not changed. Edit and save an activity before approving another version.'
+  }
+  return messages[error?.code] || error?.message || 'Something went wrong. Try again.'
+}
+
 const ROLE_LABELS = {
   ADMIN: 'Administrator',
   PROJECT_MANAGER: 'Project manager',
@@ -52,6 +91,7 @@ export async function call(path, { token, method = 'GET', data, signal } = {}) {
       body: data === undefined ? undefined : JSON.stringify(data)
     })
   } catch (err) {
+    // Preserve cancellation for component cleanup; surface other network failures to the UI.
     if (err?.name === 'AbortError') throw err
     throw new Error('Unable to reach the server. Check your connection and try again.')
   }
@@ -71,10 +111,13 @@ export async function call(path, { token, method = 'GET', data, signal } = {}) {
         ? 'This API endpoint is unavailable. Restart your local backend or deploy the matching backend version.'
         : `Server error (${response.status}). Check backend configuration.`)
     }
-    throw new Error(
+    const error = new Error(
       body?.error?.message ||
       (text && text.length < 180 ? text.trim() : `Server error (${response.status}). Check backend configuration.`)
     )
+    error.code = body?.error?.code
+    error.details = body?.error?.details
+    throw error
   }
   if (body === null) throw new Error('Unexpected non-JSON response from the server.')
   return body

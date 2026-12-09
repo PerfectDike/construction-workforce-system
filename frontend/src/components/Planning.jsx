@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { baselineScheduleChanges, call, day, formatRoleLabel, planChangeSummary, validateNewTask, validateWorkingPlan } from '../api.js'
+import { baselineScheduleChanges, call, day, formatRoleLabel, planChangeSummary, readableDay, validateNewTask, validateWorkingPlan } from '../api.js'
 import { ActionForm, ExpandableText, FieldError, Icon, SkeletonLines, Spinner, StatusBadge, StatusBanner } from './UiPrimitives.jsx'
 
-export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
+export function Planning({ workflow, tasks = [], busy, mutate, openWorkforce, openBaseline, token }) {
   const { task, baselines, allocations, planHistory = [] } = workflow
   const [skills, setSkills] = useState([])
   const [skillsLoaded, setSkillsLoaded] = useState(false)
@@ -22,6 +22,7 @@ export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
   const [comparisonId, setComparisonId] = useState(String(baselines[0]?.id || ''))
   const [proposedStart, setProposedStart] = useState(day(task.startDate))
   const [proposedFinish, setProposedFinish] = useState(day(task.finishDate))
+  const [selectedPredecessors, setSelectedPredecessors] = useState(() => task.predecessors.map(({ predecessor }) => predecessor.sharedId || predecessor.taskCode || String(predecessor.id)))
 
   useEffect(() => {
     setProposedStart(day(task.startDate))
@@ -35,37 +36,55 @@ export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
   }, [baselines, comparisonId])
 
   const selectedBaseline = baselines.find(row => String(row.id) === comparisonId) || baselines[0]
+  // Compare the editable plan with its approved snapshot so unapproved changes stay visible.
   const affectedAllocations = allocations.filter(row => day(row.workDate) < proposedStart || day(row.workDate) > proposedFinish)
+  const taskLabel = id => {
+    const match = tasks.find(row => String(row.sharedId || row.taskCode || row.id) === String(id))
+    return match ? `${id} · ${match.title}` : String(id)
+  }
+  const predecessorOptions = tasks.filter(row => row.status === 'WORKING' && String(row.sharedId || row.taskCode || row.id) !== String(task.sharedId || task.taskCode || task.id))
+  const savedPredecessors = task.predecessors.map(({ predecessor }) => predecessor.sharedId || predecessor.taskCode || String(predecessor.id))
+  const changesFrom = baseline => {
+    if (!baseline?.taskSnapshot) return null
+    const approved = baseline.taskSnapshot
+    return [
+      ['Title', approved.title, task.title],
+      ['Start date', readableDay(approved.startDate), readableDay(task.startDate)],
+      ['Finish date', readableDay(approved.finishDate), readableDay(task.finishDate)],
+      ['Activity type', approved.isMilestone ? 'Milestone' : 'Work activity', task.isMilestone ? 'Milestone' : 'Work activity'],
+      ['Must follow', (baseline.predecessorIds || []).slice().sort().map(taskLabel).join(', ') || 'None', savedPredecessors.slice().sort().map(taskLabel).join(', ') || 'None']
+    ].filter(([, before, after]) => before !== after)
+  }
+  const latestChanges = changesFrom(baselines[0])
+  const selectedChanges = changesFrom(selectedBaseline)
 
   return <section>
-    <h3>Edit activity plan</h3>
-    <p>{task.status === 'WORKING'
-      ? 'Edit the working schedule below; approved baselines remain unchanged.'
-      : 'This activity is inactive; approved baselines remain available.'}</p>
+    <h3>Working plan</h3>
+    {task.status !== 'WORKING' && <p>This activity is inactive; approved schedules remain available.</p>}
 
-    {baselines.length > 0 && <div className="plan-comparison">
-      <label>Compare with approved schedule<select value={selectedBaseline?.id || ''} onChange={event => setComparisonId(event.target.value)}>
+    {baselines.length > 0 && <div className={`plan-version-status${latestChanges === null || latestChanges.length ? ' has-changes' : ''}`}>
+      <strong>Latest approved schedule: version {baselines[0].versionNo}</strong>
+      <span>{latestChanges === null ? `This activity is not approved yet. The next schedule would be version ${baselines[0].versionNo + 1}.`
+        : latestChanges.length ? `Working changes are not approved yet. The next schedule would be version ${baselines[0].versionNo + 1}.`
+          : `No newer version exists. The working schedule matches version ${baselines[0].versionNo}.`}</span>
+      {task.status === 'WORKING' && (latestChanges === null || latestChanges.length > 0) && openBaseline &&
+        <button type="button" onClick={openBaseline}>Review schedule for approval</button>}
+    </div>}
+    {!baselines.length && <div className="plan-version-status has-changes"><strong>No approved schedule yet</strong>
+      {openBaseline && <button type="button" onClick={openBaseline}>Review schedule for approval</button>}
+    </div>}
+
+    {baselines.length > 0 && (baselines.length > 1 || latestChanges === null || latestChanges.length > 0) && <details className="plan-comparison">
+      <summary>View approved versions and changes</summary>
+      <label>Approved version<select value={selectedBaseline?.id || ''} onChange={event => setComparisonId(event.target.value)}>
         {baselines.map(row => <option key={row.id} value={row.id}>Version {row.versionNo} · {day(row.approvedAt)}</option>)}
       </select></label>
-      {selectedBaseline?.taskSnapshot ? <div className="report-table-wrap"><table>
-        <thead><tr><th scope="col">Plan</th><th scope="col">Start</th><th scope="col">Finish</th><th scope="col">Predecessors</th></tr></thead>
-        <tbody>
-          <tr>
-            <th scope="row">Approved version {selectedBaseline.versionNo}</th>
-            <td data-label="Start" className="nowrap">{day(selectedBaseline.taskSnapshot.startDate)}</td>
-            <td data-label="Finish" className="nowrap">{day(selectedBaseline.taskSnapshot.finishDate)}</td>
-            <td data-label="Predecessors"><ExpandableText text={selectedBaseline.predecessorIds.join(', ')} fallback="None" /></td>
-          </tr>
-          <tr>
-            <th scope="row">Saved working plan</th>
-            <td data-label="Start" className="nowrap">{day(task.startDate)}</td>
-            <td data-label="Finish" className="nowrap">{day(task.finishDate)}</td>
-            <td data-label="Predecessors"><ExpandableText text={task.predecessors.map(edge => edge.predecessor.sharedId || edge.predecessor.id).join(', ')} fallback="None" /></td>
-          </tr>
-        </tbody>
-      </table></div> : <p>This activity is new since the selected baseline.</p>}
+      {selectedChanges === null ? <p>This activity was not included in version {selectedBaseline.versionNo}.</p>
+        : selectedChanges.length ? <div className="plan-differences">{selectedChanges.map(([field, before, after]) =>
+          <div key={field}><strong>{field}</strong><span>Approved: {before}</span><span>Working: {after}</span></div>)}</div>
+          : <p>The saved working plan matches version {selectedBaseline.versionNo}.</p>}
       {selectedBaseline?.reason && <p>Approval reason: <ExpandableText text={selectedBaseline.reason} /></p>}
-    </div>}
+    </details>}
 
     {allocations.length > 0 && <div className="allocation-impact">
       <h4>Saved worker assignments ({allocations.length})</h4>
@@ -78,7 +97,7 @@ export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
 
     {task.status === 'WORKING' ? <>
       {skillsError && <StatusBanner kind="error" message={`Could not load project skills: ${skillsError}`} actionLabel="Retry" onAction={() => setSkillsRetry(n => n + 1)} />}
-      <ActionForm button="Save plan" icon="check" busy={busy} validate={values => validateWorkingPlan(values, task.sharedId ?? task.id)} onConflict={openWorkforce}
+      <ActionForm button="Save working plan" icon="check" busy={busy} validate={values => validateWorkingPlan(values, task.sharedId ?? task.id)} onConflict={openWorkforce}
         onSave={async values => {
           await mutate(taskPath, 'PATCH', {
             title: values.get('title').trim(),
@@ -89,26 +108,36 @@ export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
             predecessorIds: values.get('predecessors').split(',').map(id => id.trim()).filter(Boolean),
             ...(skillsLoaded ? { skillIds: values.getAll('skillIds').map(Number) } : {})
           })
-          return 'Activity plan saved.'
+          return 'Working plan saved. Approve the project schedule to create a new version.'
         }}>
         {errors => <>
           <label>Activity title<input name="title" defaultValue={task.title} required aria-invalid={!!errors.title} aria-describedby={errors.title ? 'plan-title-error' : undefined} /></label>
           <FieldError id="plan-title-error" message={errors.title} />
-          <label>Start date<input name="startDate" type="date" defaultValue={day(task.startDate)} onChange={event => setProposedStart(event.target.value)} required aria-invalid={!!errors.startDate} aria-describedby={errors.startDate ? 'plan-start-error' : undefined} /></label>
-          <FieldError id="plan-start-error" message={errors.startDate} />
-          <label>Finish date<input name="finishDate" type="date" defaultValue={day(task.finishDate)} onChange={event => setProposedFinish(event.target.value)} required aria-invalid={!!errors.finishDate} aria-describedby={errors.finishDate ? 'plan-finish-error' : undefined} /></label>
-          <FieldError id="plan-finish-error" message={errors.finishDate} />
+          <div className="plan-date-grid">
+            <div><label>Start date<input name="startDate" type="date" defaultValue={day(task.startDate)} onChange={event => setProposedStart(event.target.value)} required aria-invalid={!!errors.startDate} aria-describedby={errors.startDate ? 'plan-start-error' : undefined} /></label>{readableDay(proposedStart) && <small className="date-reading">{readableDay(proposedStart)}</small>}<FieldError id="plan-start-error" message={errors.startDate} /></div>
+            <div><label>Finish date<input name="finishDate" type="date" defaultValue={day(task.finishDate)} onChange={event => setProposedFinish(event.target.value)} required aria-invalid={!!errors.finishDate} aria-describedby={errors.finishDate ? 'plan-finish-error' : undefined} /></label>{readableDay(proposedFinish) && <small className="date-reading">{readableDay(proposedFinish)}</small>}<FieldError id="plan-finish-error" message={errors.finishDate} /></div>
+          </div>
           <label className="checkbox-option"><input name="isMilestone" type="checkbox" defaultChecked={task.isMilestone} /> <span>Milestone <span className="field-hint">(single date, no hours)</span></span></label>
-          <label>Predecessors <span className="field-hint">(comma-separated, e.g. T101, T102)</span><input name="predecessors" aria-invalid={!!errors.predecessors} aria-describedby={errors.predecessors ? 'plan-predecessors-error' : undefined}
-            defaultValue={task.predecessors.map(({ predecessor }) => predecessor.sharedId ?? predecessor.id).join(', ')} /></label>
-          <FieldError id="plan-predecessors-error" message={errors.predecessors} />
+          <div className="predecessor-picker">
+            <input type="hidden" name="predecessors" value={selectedPredecessors.join(',')} />
+            <label>Must follow
+              <select value="" onChange={event => { if (event.target.value) setSelectedPredecessors(current => [...current, event.target.value]) }} aria-invalid={!!errors.predecessors} aria-describedby={errors.predecessors ? 'plan-predecessors-error' : undefined}>
+                <option value="">Choose an activity</option>
+                {predecessorOptions.filter(row => !selectedPredecessors.includes(String(row.sharedId || row.taskCode || row.id))).map(row =>
+                  <option key={row.id} value={row.sharedId || row.taskCode || String(row.id)}>{row.sharedId || row.taskCode} · {row.title}</option>)}
+              </select>
+            </label>
+            {selectedPredecessors.length > 0 && <ul className="predecessor-selected">{selectedPredecessors.map(id =>
+              <li key={id}>{taskLabel(id)} <button type="button" onClick={() => setSelectedPredecessors(current => current.filter(value => value !== id))} aria-label={`Remove ${taskLabel(id)}`}>Remove</button></li>)}</ul>}
+            <FieldError id="plan-predecessors-error" message={errors.predecessors} />
+          </div>
           <fieldset className="skills-fieldset"><legend>Required skills</legend>
             {!skillsLoaded && !skillsError ? <SkeletonLines count={2} label="Loading skills" />
               : skills.length ? <div className="checkbox-grid">
                 {skills.map(skill => <label key={skill.id} className="checkbox-option"><input type="checkbox" name="skillIds" value={skill.id} defaultChecked={task.skills.some(row => row.skillId === skill.id)} /> <span>{skill.name}</span></label>)}
               </div> : <p className="explanation">No skills configured yet.</p>}
           </fieldset>
-          <label>Reason for revision <span className="field-hint">(optional)</span><input name="planReason" /></label>
+          <label>Reason for this edit <span className="field-hint">(optional)</span><input name="planReason" /></label>
         </>}
       </ActionForm>
 
@@ -138,7 +167,7 @@ export function Planning({ workflow, busy, mutate, openWorkforce, token }) {
   </section>
 }
 
-export function ProjectTaskCreation({ projectId, token, onCreated }) {
+export function ProjectTaskCreation({ projectId, token, onCreated, onCancel }) {
   const [skills, setSkills] = useState([])
   const [skillsError, setSkillsError] = useState('')
   useEffect(() => {
@@ -150,9 +179,8 @@ export function ProjectTaskCreation({ projectId, token, onCreated }) {
     return () => controller.abort()
   }, [projectId, token])
 
-  return <section>
-    <details className="action-panel"><summary>Add activity</summary>
-      <p>New activities enter the working schedule for the next baseline.</p>
+  return <section className="add-activity-panel">
+    <div className="add-activity-heading"><h3>New activity</h3><button type="button" onClick={onCancel}>Cancel</button></div>
       {skillsError && <StatusBanner kind="error" message={`Could not load skills: ${skillsError}`} />}
       <ActionForm button="Create activity" icon="plus" resetOnSuccess validate={validateNewTask} onSave={async values => {
         const saved = await call(`/projects/${encodeURIComponent(projectId)}/tasks`, {
@@ -168,8 +196,8 @@ export function ProjectTaskCreation({ projectId, token, onCreated }) {
             skillIds: values.getAll('skillIds').map(Number)
           }
         })
-        onCreated()
-        return `Activity ${saved.sharedId} created. Select it from the activity list to review it.`
+        onCreated(saved.sharedId)
+        return `Activity ${saved.sharedId} created.`
       }}>
         {errors => <>
           <label>Activity ID <span className="field-hint">(e.g. T107)</span><input name="taskCode" placeholder="T107" pattern="T[0-9]{3,}" required aria-invalid={!!errors.taskCode} aria-describedby={errors.taskCode ? 'new-code-error' : undefined} /></label>
@@ -190,11 +218,10 @@ export function ProjectTaskCreation({ projectId, token, onCreated }) {
           </fieldset>
         </>}
       </ActionForm>
-    </details>
   </section>
 }
 
-export function ProjectBaselineApproval({ projectId, projectName, token, openOverview, onApproved }) {
+export function ProjectBaselineApproval({ projectId, projectName, token, openOverview, openWorkforce, onApproved }) {
   const [baselines, setBaselines] = useState([])
   const [loaded, setLoaded] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
@@ -226,7 +253,7 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
       const latest = versions.baselines[0]
       setBaselines(versions.baselines)
       const active = schedule.tasks.filter(row => row.status === 'WORKING')
-      if (!active.length) { setReviewError('A schedule baseline needs at least one working activity.'); return }
+      if (!active.length) { setReviewError('Add at least one working activity before approving a schedule.'); return }
       const comparison = baselineScheduleChanges(active, latest)
       setPreview({
         tasks: active, versionNo: (latest?.versionNo || 0) + 1,
@@ -243,9 +270,9 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
   return <section>
     <p className="eyebrow">Project-wide action</p>
     <h2>Approve project schedule</h2>
-    <p>Review working activities for {projectName}. Approved baselines are locked snapshots.</p>
-    {!loaded ? <SkeletonLines count={2} label="Loading schedule baseline status" />
-      : <p>{baselines.length ? `Latest approved baseline: version ${baselines[0].versionNo} (${day(baselines[0].approvedAt)}).` : 'This project has no approved baseline yet.'}</p>}
+    <p>Review working activities for {projectName}. An approved schedule version is saved as a permanent record.</p>
+    {!loaded ? <SkeletonLines count={2} label="Loading approved schedule status" />
+      : <p>{baselines.length ? `Latest approved schedule: version ${baselines[0].versionNo} (${day(baselines[0].approvedAt)}).` : 'This project has no approved schedule yet.'}</p>}
     <label>Approval reason <span className="field-hint">{baselines.length ? '(required)' : '(optional)'}</span><input value={reason}
       onChange={event => {
         const nextReason = event.target.value
@@ -254,18 +281,18 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
         setReviewError('')
       }} /></label>
     <button type="button" disabled={reviewBusy || !loaded} aria-busy={reviewBusy} onClick={reviewBaseline}>
-      {reviewBusy ? <Spinner /> : <Icon name="list" />}{reviewBusy ? 'Loading preview...' : 'Preview baseline'}
+      {reviewBusy ? <Spinner /> : <Icon name="list" />}{reviewBusy ? 'Loading preview...' : 'Preview schedule'}
     </button>
     {reviewError && <StatusBanner kind="error" message={reviewError} actionLabel="Retry" onAction={() => setReloadTick(n => n + 1)} onDismiss={() => setReviewError('')} />}
     {preview && <div className="baseline-preview" aria-label="Baseline review">
-      <h3>Review project baseline version {preview.versionNo}</h3>
+      <h3>Review schedule version {preview.versionNo}</h3>
       <p>{preview.tasks.length} working activities will be saved. {preview.reason
         ? `Reason: ${preview.reason}`
-        : preview.previousVersion ? 'Add a reason before approving this revision.' : 'Initial baseline approval.'}</p>
+        : preview.previousVersion ? 'Add a reason before approving this revision.' : 'First schedule approval.'}</p>
       {preview.previousVersion && (preview.hasChanges ? <div className="change-summary">
-        <strong>Changes from baseline version {preview.previousVersion}</strong>
+        <strong>Changes from approved version {preview.previousVersion}</strong>
         <ul>{preview.changes.map(item => <li key={item}>{item}</li>)}</ul>
-      </div> : <StatusBanner kind="info" message={`The working schedule is identical to baseline version ${preview.previousVersion}. There is no new baseline to approve.`} />)}
+      </div> : <StatusBanner kind="info" message={`The working schedule matches approved version ${preview.previousVersion}. Make a change before approving another version.`} />)}
       <p className="scroll-hint">Swipe across the table to inspect every column.</p>
       <div className="report-table-wrap"><table>
         <thead><tr><th scope="col" className="sticky-col">Activity</th><th scope="col">Start</th><th scope="col">Finish</th><th scope="col">Predecessors</th></tr></thead>
@@ -277,8 +304,8 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
         </tr>)}</tbody>
       </table></div>
       <p>The schedule is validated again when you approve it.</p>
-      {preview.hasChanges && <ActionForm button="Approve baseline" icon="check" onSave={async () => {
-        if (preview.previousVersion && !reason.trim()) throw new Error('Enter a reason for this revised baseline before approval.')
+      {preview.hasChanges && <ActionForm button={`Approve version ${preview.versionNo}`} icon="check" onSave={async () => {
+        if (preview.previousVersion && !reason.trim()) throw new Error('Enter a reason for the schedule change before approval.')
         const saved = await call(`/projects/${encodeURIComponent(projectId)}/baselines`, {
           token, method: 'POST', data: { reason: reason.trim() || undefined }
         })
@@ -293,6 +320,7 @@ export function ProjectBaselineApproval({ projectId, projectName, token, openOve
     {approved && <div className="approval-result" role="status">
       <strong>Version {approved.versionNo} approved</strong>
       <span>{new Date(approved.approvedAt).toLocaleString()} · {approved.tasks.length} activities</span>
+      <button type="button" onClick={openWorkforce}>Assign workers</button>
       <button type="button" onClick={openOverview}>View project overview</button>
     </div>}
   </section>

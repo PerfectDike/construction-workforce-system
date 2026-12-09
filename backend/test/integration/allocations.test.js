@@ -16,6 +16,7 @@ dbSuite('allocations with a seeded test database', () => {
     }
   })
   afterAll(async () => prisma.$disconnect())
+  // Inject capacity and skill violations after valid allocations across two projects.
   test('accepts eight hours across projects and rejects a ninth and missing skills', async () => {
     const send = body => request(app).post('/api/allocations').set('Authorization', `Bearer ${token}`).send(body)
     const base = { workerId: 'W001', workDate: '2026-11-04' }
@@ -30,6 +31,7 @@ dbSuite('allocations with a seeded test database', () => {
     const total = await prisma.allocation.aggregate({ where: { worker: { sharedId: 'W001' }, workDate: new Date('2026-11-04T00:00:00.000Z'), status: 'APPROVED' }, _sum: { allocatedHours: true } })
     expect(Number(total._sum.allocatedHours)).toBe(8)
   })
+  // Race two bookings for the same capacity; verify both the responses and saved rows.
   test('simultaneous requests cannot exceed a worker day', async () => {
     const body = { workerId: 'W001', taskId: 'T104', workDate: '2026-11-09', hours: 5 }
     const results = await Promise.all([

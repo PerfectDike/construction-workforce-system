@@ -1,4 +1,5 @@
-import React, { Component, useId, useState } from 'react'
+import React, { Component, useEffect, useId, useRef, useState } from 'react'
+import { friendlyError } from '../api.js'
 
 export function Icon({ name }) {
   const paths = {
@@ -178,11 +179,17 @@ export class AppErrorBoundary extends Component {
   }
 }
 
-export function ActionForm({ children, button, pendingLabel, icon, busy, submitDisabled, resetOnSuccess = false, onSave, validate, onConflict, onChange }) {
+export function ActionForm({ children, button, pendingLabel, icon, busy, submitDisabled, resetOnSuccess = false, onSave, validate, onConflict, onErrorAction, onChange }) {
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
+  const errorRef = useRef(null)
+  const errorAction = error && onErrorAction?.(error)
+
+  useEffect(() => {
+    if (error) errorRef.current?.focus()
+  }, [error])
 
   async function submit(event) {
     event.preventDefault()
@@ -193,14 +200,21 @@ export function ActionForm({ children, button, pendingLabel, icon, busy, submitD
     setMessage('')
     const errors = validate?.(values) || {}
     setFieldErrors(errors)
-    if (Object.keys(errors).length) return
+    if (Object.keys(errors).length) {
+      requestAnimationFrame(() => {
+        const first = form.elements.namedItem(Object.keys(errors)[0])
+        if (first?.type !== 'hidden' && typeof first?.focus === 'function') first.focus()
+        else form.querySelector('[aria-invalid="true"]')?.focus()
+      })
+      return
+    }
     setPending(true)
     try {
       const result = await onSave(values)
       if (resetOnSuccess) form.reset()
       setMessage(result)
     } catch (err) {
-      setError(err.message)
+      setError(err)
     } finally {
       setPending(false)
     }
@@ -209,8 +223,13 @@ export function ActionForm({ children, button, pendingLabel, icon, busy, submitD
   return <form onSubmit={submit} onChange={event => {
     if (error) setError('')
     if (message) setMessage('')
+    if (Object.keys(fieldErrors).length) setFieldErrors({})
     onChange?.(event)
   }}>
+    {error && <div ref={errorRef} tabIndex={-1}><StatusBanner kind="error" message={friendlyError(error)}
+      actionLabel={errorAction?.label || (onConflict && /allocation/i.test(error.message) ? 'Open workforce' : undefined)}
+      onAction={errorAction?.action || (onConflict && /allocation/i.test(error.message) ? onConflict : undefined)}
+      onDismiss={() => setError('')} /></div>}
     <fieldset disabled={pending || busy}>
       {typeof children === 'function' ? children(fieldErrors) : children}
       <button type="submit" disabled={submitDisabled || pending || busy} aria-busy={pending}>
@@ -219,10 +238,6 @@ export function ActionForm({ children, button, pendingLabel, icon, busy, submitD
       </button>
     </fieldset>
     {message && <StatusBanner kind="success" message={message} onDismiss={() => setMessage('')} />}
-    {error && <StatusBanner kind="error" message={error}
-      actionLabel={onConflict && /allocation/i.test(error) ? 'Open workforce' : undefined}
-      onAction={onConflict && /allocation/i.test(error) ? onConflict : undefined}
-      onDismiss={() => setError('')} />}
   </form>
 }
 

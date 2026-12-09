@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: workforce
+          POSTGRES_PASSWORD: workforce
+          POSTGRES_DB: workforce
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workforce -d workforce"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://workforce:workforce@127.0.0.1:5432/workforce?schema=public
+      JWT_SECRET: ci-only-long-random-secret-not-used-outside-tests
+      RECOVERY_BASE_URL: http://127.0.0.1:5173/
+      TEST_MAILBOX_DIR: .test-mail
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Run backend unit and isolated database tests
+        working-directory: backend
+        run: npm run test:ci
+      - name: Prepare the application database for browser tests
+        working-directory: backend
+        run: |
+          npx prisma migrate deploy
+          npm run db:seed
+      - name: Install and verify the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Install the Playwright browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run browser end-to-end tests
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Upload browser diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-diagnostics
+          path: output/playwright/
+          if-no-files-found: ignore

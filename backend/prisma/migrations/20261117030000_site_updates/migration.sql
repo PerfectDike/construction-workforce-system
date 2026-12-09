@@ -1,3 +1,4 @@
+-- Keep one current approved entry per correction chain and forbid self-approval.
 ALTER TABLE "SiteUpdate" ADD COLUMN "entryKey" TEXT;
 WITH RECURSIVE chains AS (
  SELECT id, id::text AS root FROM "SiteUpdate" WHERE "supersedesId" IS NULL

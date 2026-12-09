@@ -51,12 +51,12 @@ function ActivityListSection({ section, canManage, projectTasks, tasksLoading, o
   return <section>
     <div className="section-head-row">
       <div>
-        <h3>Project activities ({filtered.length}{showInactive || !inactiveCount ? '' : ` active of ${projectTasks.length}`})</h3>
-        <p className="explanation">{section === 'workforce'
+        <h3>{section === 'planning' ? 'Activities' : 'Project activities'} ({filtered.length}{showInactive || !inactiveCount ? '' : ` active of ${projectTasks.length}`})</h3>
+        {section !== 'planning' && <p className="explanation">{section === 'workforce'
           ? 'Select an activity to view worker eligibility and manage allocations.'
           : section === 'site'
             ? (canManage ? 'Select an activity to review or withdraw site updates.' : 'Select an activity to submit progress or allocation-linked hours.')
-            : 'Select an activity below to edit its working plan.'}</p>
+            : ''}</p>}
       </div>
       <div className="activity-list-controls">
         {inactiveCount > 0 && <label className="checkbox-inline">
@@ -73,24 +73,24 @@ function ActivityListSection({ section, canManage, projectTasks, tasksLoading, o
     {!filtered.length ? <p className="empty-state">No activities match the current filter.</p> : <>
       <div className="report-table-wrap"><table className="stack-mobile">
         <thead><tr>
-          <th scope="col" className="sticky-col">ID</th>
+          {section !== 'planning' && <th scope="col" className="sticky-col">ID</th>}
           <th scope="col">Activity</th>
-          <th scope="col">Working dates</th>
-          {section === 'planning' && <th scope="col">Predecessors</th>}
-          {(section === 'planning' || section === 'workforce') && <th scope="col">Skills</th>}
+          <th scope="col">{section === 'planning' ? 'Dates' : 'Working dates'}</th>
+          {section === 'planning' && <th scope="col">Must follow</th>}
+          {(section === 'planning' || section === 'workforce') && <th scope="col">{section === 'planning' ? 'Required skill' : 'Skills'}</th>}
           {(section === 'workforce' || section === 'site') && <th scope="col">Allocations</th>}
           {section === 'site' && canManage && <th scope="col">Pending</th>}
-          <th scope="col">Status</th>
+          {(section !== 'planning' || showInactive) && <th scope="col">Status</th>}
           <th scope="col">Action</th>
         </tr></thead>
         <tbody>{pager.visible.map(task => <tr key={task.id}>
-          <th scope="row" className="sticky-col nowrap">{task.sharedId || task.taskCode}</th>
+          {section !== 'planning' && <th scope="row" className="sticky-col nowrap">{task.sharedId || task.taskCode}</th>}
           <td data-label="Activity">
-            <ExpandableText text={task.title} limit={64} />
+            {section === 'planning' && <strong>{task.sharedId || task.taskCode} · </strong>}<ExpandableText text={task.title} limit={64} />
           </td>
-          <td data-label="Working dates" className="nowrap">{day(task.startDate)} to {day(task.finishDate)}</td>
-          {section === 'planning' && <td data-label="Predecessors"><ExpandableText text={task.predecessorIds?.join(', ')} fallback="None" /></td>}
-          {(section === 'planning' || section === 'workforce') && <td data-label="Skills"><ExpandableText text={task.skillNames?.join(', ')} fallback="None" /></td>}
+          <td data-label={section === 'planning' ? 'Dates' : 'Working dates'} className="nowrap">{day(task.startDate)} to {day(task.finishDate)}</td>
+          {section === 'planning' && <td data-label="Must follow"><ExpandableText text={task.predecessorIds?.join(', ')} fallback="None" /></td>}
+          {(section === 'planning' || section === 'workforce') && <td data-label={section === 'planning' ? 'Required skill' : 'Skills'}><ExpandableText text={task.skillNames?.join(', ')} fallback="None" /></td>}
           {(section === 'workforce' || section === 'site') && <td data-label="Allocations" className="nowrap">
             {task.approvedAllocationCount
               ? <StatusBadge tone="ok">{task.approvedAllocationCount} approved</StatusBadge>
@@ -99,12 +99,14 @@ function ActivityListSection({ section, canManage, projectTasks, tasksLoading, o
           {section === 'site' && canManage && <td data-label="Pending" className="nowrap">
             {task.pendingUpdateCount ? <StatusBadge tone="warn">{task.pendingUpdateCount} pending</StatusBadge> : '0'}
           </td>}
-          <td data-label="Status" className="nowrap">
+          {(section !== 'planning' || showInactive) && <td data-label="Status" className="nowrap">
             <StatusBadge tone={task.status === 'WORKING' ? 'ok' : 'muted'}>{formatStatusLabel(task.status)}</StatusBadge>
-          </td>
+          </td>}
           <td data-label="Action">
             <button type="button" onClick={() => onSelectTask(task.sharedId || String(task.id))}>
-              <Icon name="arrowRight" />{section === 'site' && !canManage ? 'Open activity' : 'Open'}
+              <Icon name="arrowRight" />{section === 'planning' ? (task.status === 'WORKING' ? 'Edit plan' : 'View plan')
+                : section === 'workforce' ? (task.approvedAllocationCount ? 'Manage workers' : 'Assign workers')
+                  : canManage ? (task.pendingUpdateCount ? 'Review updates' : 'View updates') : 'Report work'}
             </button>
           </td>
         </tr>)}</tbody>
@@ -132,6 +134,7 @@ export function App() {
   const [section, setSection] = useState(initialHash.section || 'overview')
   const [menuOpen, setMenuOpen] = useState(false)
   const [planningPanel, setPlanningPanel] = useState(initialHash.planningPanel || 'activity')
+  const [showAddActivity, setShowAddActivity] = useState(false)
   const [reportBaselineId, setReportBaselineId] = useState('')
   const [projectsError, setProjectsError] = useState('')
   const [taskId, setTaskId] = useState(initialHash.taskId)
@@ -146,6 +149,8 @@ export function App() {
   const taskReturnFocusRef = useRef(null)
   const taskDrawerRef = useRef(null)
   const taskDrawerCloseRef = useRef(null)
+
+  useEffect(() => { setShowAddActivity(false) }, [projectId, section, planningPanel, taskId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -246,6 +251,7 @@ export function App() {
   }, [session, projectId, taskListVersion])
 
   const selectedProject = projects.find(project => project.sharedId === projectId)
+  // Hide unavailable sections here; backend project-access checks still enforce every request.
   const canManage = selectedProject && ['ADMIN', 'PROJECT_MANAGER'].includes(selectedProject.role)
   const canSite = selectedProject && ['ADMIN', 'PROJECT_MANAGER', 'SITE_OFFICER'].includes(selectedProject.role)
   const isAdmin = session?.user.role === 'ADMIN'
@@ -259,6 +265,7 @@ export function App() {
   ]
 
   useEffect(() => {
+    // Move the user to a permitted default if their role cannot open the selected section.
     if (session && projects.length && !sections.some(([key]) => key === section)) {
       setSection(isAdmin ? 'setup' : 'overview')
     }
@@ -299,8 +306,6 @@ export function App() {
     setVisit(current => current + 1)
   }
 
-  const showQuickTaskJump = Boolean(taskId && ((section === 'planning' && planningPanel === 'activity') || section === 'workforce' || section === 'site'))
-
   const shell = <main className={session ? 'app-shell' : 'auth-shell'}>
     <header className="app-header"><div className="brand"><BrandMark /><h1>CWS</h1></div>
       {session && <>
@@ -312,7 +317,7 @@ export function App() {
         </button>
         <nav ref={navigationRef} id="main-navigation" className={`workspace-nav${menuOpen ? ' is-open' : ''}`} aria-label="Main navigation">
           {(selectedProject || isAdmin) && sections.map(([key, label]) => <button key={key} type="button"
-            aria-current={section === key ? 'page' : undefined} onClick={() => { setSection(key); closeMenu() }}>{label}</button>)}
+            aria-current={section === key ? 'page' : undefined} onClick={() => { setSection(key); setTaskId(''); if (key === 'planning') setPlanningPanel('activity'); closeMenu() }}>{label}</button>)}
           <div className="mobile-account-info"><span>Signed in as</span><strong>{session.user.loginLabel}</strong></div>
           <button type="button" className="nav-signout" onClick={signOut}><Icon name="logout" />Sign out</button>
         </nav>
@@ -372,22 +377,19 @@ export function App() {
       {projectsLoading && !projects.length && <section><SkeletonLines count={2} label="Loading projects" /></section>}
       {section !== 'ml' && projects.length > 0 && <div className="project-bar"><label className="project-switcher">Project<select value={projectId} onChange={event => { setProjectId(event.target.value); setReportBaselineId(''); setTaskId(''); setPlanningPanel('activity'); setSection('overview'); setMenuOpen(false) }}>
         {projects.map(project => <option key={project.sharedId} value={project.sharedId}>{project.name} ({project.sharedId})</option>)}
-      </select></label>{selectedProject && <p className="project-context">Your role: {formatRoleLabel(selectedProject.role)}</p>}</div>}
+      </select></label>{selectedProject && <div className="project-context"><span>Your role: {formatRoleLabel(selectedProject.role)}</span>
+        {section === 'planning' && canManage && <button type="button" className="project-access-link" onClick={() => { setPlanningPanel('accounts'); setTaskId('') }}>Project access</button>}</div>}</div>}
 
       <div className="view-stage">
         {selectedProject && <>
-          {section === 'planning' && canManage && <nav className="planning-nav" aria-label="Planning areas">
-            {[['activity', 'Activities'], ['baseline', 'Approve schedule'], ['accounts', 'Project access']].map(([key, label]) =>
-              <button key={key} type="button" aria-current={planningPanel === key ? 'page' : undefined}
-                onClick={() => setPlanningPanel(key)}>{label}</button>)}
-          </nav>}
-
-          {showQuickTaskJump && <label className="task-switcher">Switch activity
-            <select value={taskId} disabled={tasksLoading} onChange={event => openTaskById(event.target.value)}>
-              <option value="">All activities</option>
-              {projectTasks.map(task => <option key={task.id} value={task.sharedId || task.id}>{task.sharedId || task.taskCode} · {task.title}{task.status !== 'WORKING' ? ' (inactive)' : ''}</option>)}
-            </select>
-          </label>}
+          {section === 'planning' && canManage && planningPanel === 'activity' && !taskId && <div className="planning-toolbar">
+            <h2>Planning</h2>
+            <div className="planning-toolbar-actions">
+              <button type="button" onClick={() => setShowAddActivity(true)}><Icon name="plus" />Add activity</button>
+              <button type="button" onClick={() => setPlanningPanel('baseline')}>Approve schedule</button>
+            </div>
+          </div>}
+          {section === 'planning' && canManage && planningPanel !== 'activity' && <button type="button" className="planning-back" onClick={() => { setPlanningPanel('activity'); setTaskId('') }}><Icon name="prev" />Back to activities</button>}
 
           {section === 'reports' && taskId && <>
             <button type="button" className="task-drawer-backdrop" aria-label="Close activity details" onClick={closeReportTask} />
@@ -399,14 +401,14 @@ export function App() {
             <TaskWorkspace key={`${projectId}-${taskId}-${visit}`} taskId={taskId} tasks={projectTasks}
               onSelectTask={openTaskById} session={session} section="reports" reportBaselineId={reportBaselineId}
               onTasksChange={() => setTaskListVersion(current => current + 1)}
-              openWorkforce={() => setSection('workforce')} openBaseline={() => { setPlanningPanel('baseline'); setSection('planning') }} />
+              openWorkforce={() => setSection('workforce')} openSite={() => setSection('site')} openBaseline={() => { setPlanningPanel('baseline'); setSection('planning') }} />
             </div>
           </>}
 
           {(section === 'overview' || section === 'reports') && <ProjectReports key={projectId} session={session} projectId={projectId} mode={section}
             projectRole={selectedProject.role}
             baselineId={reportBaselineId} setBaselineId={setReportBaselineId}
-            canManage={canManage} openPlanning={() => { setPlanningPanel('baseline'); setSection('planning') }}
+            canManage={canManage} projectTasks={projectTasks} openPlanning={() => { setTaskId(''); setPlanningPanel('activity'); setSection('planning') }}
             openWorkforce={() => { setTaskId(''); setSection('workforce') }}
             openSite={() => { setTaskId(''); setSection('site') }}
             openReports={() => setSection('reports')}
@@ -419,6 +421,7 @@ export function App() {
 
           {section === 'planning' && planningPanel === 'baseline' && <ProjectBaselineApproval key={projectId} projectId={projectId}
             projectName={selectedProject.name} token={session.token} openOverview={() => setSection('overview')}
+            openWorkforce={() => { setTaskId(''); setSection('workforce') }}
             onApproved={() => setTaskListVersion(current => current + 1)} />}
 
           {section === 'planning' && planningPanel === 'accounts' && <ProjectAccounts projectId={projectId}
@@ -433,14 +436,15 @@ export function App() {
             <TaskWorkspace key={`${projectId}-${taskId}-${visit}`} taskId={taskId} tasks={projectTasks}
               onSelectTask={openTaskById} session={session} section={section} reportBaselineId={reportBaselineId}
               onTasksChange={() => setTaskListVersion(current => current + 1)}
-              openWorkforce={() => setSection('workforce')} openBaseline={() => { setPlanningPanel('baseline'); setSection('planning') }} />}
+              openWorkforce={() => setSection('workforce')} openSite={() => setSection('site')} openBaseline={() => { setPlanningPanel('baseline'); setSection('planning') }} />}
+
+          {section === 'planning' && planningPanel === 'activity' && !taskId && showAddActivity &&
+            <ProjectTaskCreation projectId={projectId} token={session.token} onCancel={() => setShowAddActivity(false)}
+              onCreated={id => { setTaskListVersion(current => current + 1); setShowAddActivity(false); openTaskById(id) }} />}
 
           {['planning', 'workforce', 'site'].includes(section) && (section !== 'planning' || planningPanel === 'activity') && !taskId &&
             <ActivityListSection section={section} canManage={canManage} projectTasks={projectTasks}
               tasksLoading={tasksLoading} onSelectTask={openTaskById} />}
-
-          {section === 'planning' && planningPanel === 'activity' && !taskId && <ProjectTaskCreation projectId={projectId}
-            token={session.token} onCreated={() => setTaskListVersion(current => current + 1)} />}
         </>}
 
         {isAdmin && section === 'setup' && <AdminSetup token={session.token} projects={projects} onProjectCreated={project => {

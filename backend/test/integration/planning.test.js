@@ -1,6 +1,7 @@
 const request = require('supertest')
 const { app } = require('../../src/app')
 const { prisma } = require('../../src/db')
+// Database integration tests run only when the seeded test database is explicitly enabled.
 const dbSuite = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip
 dbSuite('planning with a seeded test database', () => {
 let manager, outsider, task
@@ -14,6 +15,7 @@ beforeAll(async () => {
 afterAll(async () => prisma.$disconnect())
 test('lists only the selected project tasks for a member', async () => {
   const visible = await request(app).get('/api/projects/P001/tasks').set('Authorization', auth(manager))
+  // A project member can see the seeded activities and their planning relationships.
   expect(visible.status).toBe(200)
   expect(visible.body.tasks).toHaveLength(6)
   expect(visible.body.tasks.map(row => row.sharedId)).toContain('T102')
@@ -22,8 +24,10 @@ test('lists only the selected project tasks for a member', async () => {
     isMilestone: false, predecessorIds: ['T101']
   })
   const denied = await request(app).get('/api/projects/P001/tasks').set('Authorization', auth(outsider))
+  // A valid account without project membership must still be denied access.
   expect(denied.status).toBe(403)
 })
+// Inject an invalid dependency, duplicate baseline approval, and a date edit that would strand an allocation.
 test('save and reopen T102, reject an invalid predecessor, and preserve an approved baseline', async () => {
   expect(manager).toBeTruthy()
   const loaded = await request(app).get('/api/tasks/T102').set('Authorization', auth(manager))

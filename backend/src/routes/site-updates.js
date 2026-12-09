@@ -12,6 +12,7 @@ const lookup = value => /^\d+$/.test(value) ? { id: Number(value) } : { sharedId
 router.post('/site-updates', async (req, res, next) => {
   try {
     const { allocationId, taskId, recordedHours, workDate, actualFinishDate, note, supersedesId, progressPercent } = req.body
+    // Allocation-linked updates record hours; task-linked updates record progress only.
     const hasAllocation = Number.isInteger(allocationId) && allocationId > 0
     if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate || '')) throw fail(422, 'INVALID_DATE', 'Enter a valid work date')
     if (hasAllocation && (typeof recordedHours !== 'number' || !Number.isFinite(recordedHours) || recordedHours < 0 || !Number.isInteger(recordedHours * 100))) {
@@ -28,6 +29,7 @@ router.post('/site-updates', async (req, res, next) => {
     }
     const task = allocation?.task || await prisma.task.findUnique({ where: lookup(String(taskId)) })
     if (!task) throw fail(404, 'NOT_FOUND', 'Activity not found')
+    // Site officers must belong to the project before they can submit evidence.
     await requireProject(req.actor, task.projectId, ['SITE_OFFICER'])
     if (!hasAllocation) {
       const baseline = await prisma.baseline.findFirst({ where: { projectId: task.projectId }, orderBy: { versionNo: 'desc' }, include: { tasks: { where: { taskId: task.id } } } })
@@ -35,6 +37,7 @@ router.post('/site-updates', async (req, res, next) => {
     }
     let previous = null
     if (supersedesId != null) {
+      // A correction may replace only the current approved entry for the same work item.
       previous = await prisma.siteUpdate.findUnique({ where: { id: Number(supersedesId) } })
       if (!previous || !previous.isCurrent || previous.status !== 'APPROVED' || previous.taskId !== task.id || previous.allocationId !== (allocation?.id ?? null) || previous.workDate.valueOf() !== day.valueOf()) {
         throw fail(422, 'INVALID_CORRECTION', 'Correction must reference a current approved entry for this activity and date')
@@ -56,6 +59,7 @@ router.post('/site-updates', async (req, res, next) => {
       pct = 100
     }
     if (!hasAllocation && pct === null) throw fail(422, 'INVALID_UPDATE', 'Enter progress or an actual finish date')
+    // Lock the parent record so simultaneous submissions cannot create conflicting current entries.
     const row = await prisma.$transaction(async tx => {
       if (allocation) {
         await tx.$queryRaw`SELECT id FROM "Allocation" WHERE id = ${allocationId} FOR NO KEY UPDATE`
@@ -70,7 +74,9 @@ router.post('/site-updates', async (req, res, next) => {
           throw fail(409, 'STALE_CORRECTION', 'The original entry is no longer current')
         }
         const pending = await tx.siteUpdate.findFirst({ where: { supersedesId: previous.id, status: 'SUBMITTED' } })
-        if (pending) throw fail(409, 'DUPLICATE_UPDATE', 'A correction is already awaiting approval')
+        if (pending) throw Object.assign(fail(409, 'DUPLICATE_UPDATE', 'A correction is already awaiting approval'), {
+          details: { updateId: pending.id, status: pending.status }
+        })
       } else {
         const duplicate = await tx.siteUpdate.findFirst({
           where: {
@@ -78,7 +84,9 @@ router.post('/site-updates', async (req, res, next) => {
             OR: [{ status: 'SUBMITTED', supersedesId: null }, { status: 'APPROVED', isCurrent: true }]
           }
         })
-        if (duplicate) throw fail(409, 'DUPLICATE_UPDATE', 'An entry for this activity and date is already pending or approved')
+        if (duplicate) throw Object.assign(fail(409, 'DUPLICATE_UPDATE', 'An entry for this activity and date is already pending or approved'), {
+          details: { updateId: duplicate.id, status: duplicate.status }
+        })
       }
       return tx.siteUpdate.create({ data: {
         entryKey: previous?.entryKey || randomUUID(), taskId: task.id,
@@ -97,6 +105,7 @@ router.post('/site-updates/:id/approve', async (req, res, next) => {
     await requireProject(req.actor, update.task.projectId, ['PROJECT_MANAGER'])
     if (update.authorId === Number(req.actor.sub)) throw fail(403, 'SELF_APPROVAL', 'You cannot approve your own update')
     const approved = await prisma.$transaction(async tx => {
+      // The row lock serializes decisions; a correction and its superseded entry change atomically.
       await tx.$queryRaw`SELECT id FROM "SiteUpdate" WHERE id = ${id} FOR UPDATE`
       const current = await tx.siteUpdate.findUnique({ where: { id } })
       if (current.status !== 'SUBMITTED') throw fail(409, 'INVALID_STATE', 'Update is not awaiting approval')
@@ -152,6 +161,7 @@ router.post('/site-updates/:id/withdraw', async (req, res, next) => {
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
     if (!reason) throw fail(422, 'REASON_REQUIRED', 'Give a reason for the withdrawal')
     const withdrawn = await prisma.$transaction(async tx => {
+      // Withdrawal changes report eligibility and writes its audit reason in the same transaction.
       await tx.$queryRaw`SELECT id FROM "SiteUpdate" WHERE id = ${id} FOR UPDATE`
       const current = await tx.siteUpdate.findUniqueOrThrow({ where: { id } })
       if (current.status !== 'APPROVED' || !current.isCurrent) throw fail(409, 'INVALID_STATE', 'Only a current approved entry can be withdrawn')

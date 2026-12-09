@@ -4,6 +4,7 @@ const { prisma } = require('../../src/db')
 const suite = process.env.RUN_CONNECTED_TESTS === '1' ? describe : describe.skip
 suite('T102 connected scenario on a freshly seeded database', () => {
   afterAll(async () => prisma.$disconnect())
+  // Exercise the full workflow while injecting role, planning, and allocation failures along the way.
   test('plans, allocates, approves a correction and traces the report', async () => {
     const login = async email => (await request(app).post('/api/auth/login').send({ loginLabel: email, password: 'DemoPass123!' })).body.token
     const manager = await login('morgan.ellis@example.test'), officer = await login('casey.lane@example.test'), viewer = await login('robin.dale@example.test')

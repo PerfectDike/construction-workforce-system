@@ -1,3 +1,4 @@
+-- Progress-only entries may not claim worker hours; partial indexes prevent duplicate daily entries.
 ALTER TABLE "SiteUpdate"
   ADD CONSTRAINT "site_update_progress_without_allocation"
   CHECK (

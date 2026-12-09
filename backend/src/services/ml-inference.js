@@ -136,17 +136,20 @@ function studySummary() {
 
 function estimate(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('Provide a custom input or historical example')
+  // Load the verified model manifest and weights before validating the request range.
   const bundle = loadBundle()
   const ev = bundle.manifest.evidence
   const { min, max } = ev.evaluatedInputRange
   let encoded, input
   if (body.mode === 'historical') {
+    // Historical mode reuses an encoded held-out example without changing CWS records.
     if (Object.keys(body).some(key => !['mode', 'exampleId'].includes(key))) throw invalid('Historical requests accept only an example ID')
     const row = bundle.fixtures.historical.slice(0, 10).find(item => item.id === body.exampleId)
     if (!row) throw invalid('Choose a verified historical example')
     encoded = row.encodedInput
     input = { exampleId: row.id, source: 'verified transformed test row', rawLineageVerified: false, expectedDuration: row.duration }
   } else if (body.mode === 'custom') {
+    // Custom mode accepts only the inputs supported by the saved preprocessing manifest.
     if (Object.keys(body).some(key => !['mode', 'originalDuration', 'projectType', 'region'].includes(key))) {
       throw invalid('Custom inputs accept duration, project type and region only')
     }
@@ -171,6 +174,7 @@ function estimate(body) {
     encoded = encode(input, pre)
   } else throw invalid('Choose custom or historical mode')
 
+  // Clamp the experimental prediction at zero because a duration cannot be negative.
   const duration = Math.max(0, forward(encoded, bundle.manifest.layers.regression, bundle.weights))
   return {
     status: 'experimental',

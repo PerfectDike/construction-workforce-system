@@ -50,12 +50,18 @@ To use the setup screen, set `CWS_ADMIN_EMAIL` to a separate fictional `@example
 
 The fixture's first baseline provides the initial working task dates. The seed does not create approved baselines or later workflow records, so those need to be created through the application when testing those workflows.
 
-For local account creation and password recovery, configure `TEST_MAILBOX_DIR` and `RECOVERY_BASE_URL` as shown in `backend/.env.example`. Invitations and reset links are captured as local test mail; the prototype does not send email. New demonstration accounts must use `@example.test` addresses. If the frontend runs on a different port, set `RECOVERY_BASE_URL` to that frontend address. If the API runs on a different port, set `VITE_API_URL` for the frontend to its `/api` address.
+For local account creation and password recovery, configure `TEST_MAILBOX_DIR` and `RECOVERY_BASE_URL` as shown in `backend/.env.example`. Invitations and reset links are captured as local test mail. New local demonstration accounts must use `@example.test` addresses. In production, configure `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM`, and, where required, `SMTP_USER` and `SMTP_PASS`; production accounts may then use normal email addresses. The application refuses production mail operations when SMTP is incomplete. If the frontend runs on a different port, set `RECOVERY_BASE_URL` to that frontend address. If the API runs on a different port, set `VITE_API_URL` for the frontend to its `/api` address.
+
+Set `CORS_ORIGINS` to the comma-separated frontend origins allowed to call the API. Localhost origins are allowed automatically outside production. Authentication endpoints are rate limited; `AUTH_RATE_LIMIT_WINDOW_MS` and `AUTH_RATE_LIMIT_MAX` can be adjusted for the deployment.
 
 ## Tests
 
 - **Backend unit and API tests:** Run `npm test` from the `backend` directory.
 - **Isolated fresh-database integration tests:** Run `npm run test:db` from the `backend` directory (creates, migrates, and seeds a fresh PostgreSQL database per suite, including `ml.test.js` and `safeguards.test.js`).
+- **Complete backend CI suite:** Run `npm run test:ci` from the `backend` directory. This command includes the isolated database tests and requires PostgreSQL with permission to create temporary databases.
 - **Frontend helper tests and build:** Run `npm test` and `npm run build` from the `frontend` directory.
+- **Browser end-to-end tests:** After preparing the seeded database, run `npx playwright install chromium` once and `npm run test:e2e` from the `frontend` directory. The test runner starts the API and frontend automatically.
+
+The GitHub Actions workflow under `.github/workflows/ci.yml` runs the backend database suite, frontend checks, production build, and Playwright browser tests on every push and pull request.
 
 Independent expected results for the tests are maintained under `backend/test`.

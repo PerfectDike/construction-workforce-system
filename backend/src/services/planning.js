@@ -1,4 +1,5 @@
 function toDate(value) {
+  // Treat schedule dates as UTC calendar days so local time zones cannot shift them.
   if (value instanceof Date) return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw Object.assign(new Error('Invalid calendar date'), { status: 422, code: 'INVALID_DATE' })
@@ -23,17 +24,25 @@ function validateTaskDates({ startDate, finishDate, isMilestone = false }) {
 function assertAcyclic(edges) {
   const graph = new Map()
   for (const { predecessorId, successorId } of edges) {
-    if (predecessorId === successorId) throw new Error('A task cannot depend on itself')
+    if (predecessorId === successorId) throw Object.assign(new Error('A task cannot depend on itself'), {
+      code: 'SELF_DEPENDENCY', details: { taskId: predecessorId }
+    })
     if (!graph.has(predecessorId)) graph.set(predecessorId, [])
     graph.get(predecessorId).push(successorId)
   }
   const visiting = new Set()
   const visited = new Set()
+  const path = []
+  // Track the active DFS path separately from completed nodes to report the actual cycle.
   const visit = (id) => {
-    if (visiting.has(id)) throw new Error('Circular dependency rejected')
+    if (visiting.has(id)) throw Object.assign(new Error('Circular dependency rejected'), {
+      code: 'CIRCULAR_DEPENDENCY', details: { taskIds: [...path.slice(path.indexOf(id)), id] }
+    })
     if (visited.has(id)) return
     visiting.add(id)
+    path.push(id)
     for (const next of graph.get(id) ?? []) visit(next)
+    path.pop()
     visiting.delete(id)
     visited.add(id)
   }

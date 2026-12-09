@@ -1,8 +1,8 @@
-import React, { Fragment, useEffect, useState } from 'react'
-import { call, day, formatStatusLabel, validDay } from '../api.js'
+import React, { Fragment, useEffect, useRef, useState } from 'react'
+import { call, day, formatStatusLabel, readableDay, validDay } from '../api.js'
 import { ActionForm, ExpandableText, Icon, SkeletonLines, Spinner, StatusBadge, StatusBanner, TableDetailToggle } from './UiPrimitives.jsx'
 
-export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
+export function Workforce({ workflow, busy, mutate, token, openBaseline, openSite }) {
   const [newWorkerId, setNewWorkerId] = useState('')
   const [newWorkDate, setNewWorkDate] = useState('')
   const [newHours, setNewHours] = useState('')
@@ -14,12 +14,28 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
 
   const [availWorkerId, setAvailWorkerId] = useState('')
   const [availDate, setAvailDate] = useState('')
+  const availabilityRef = useRef(null)
 
   const { task, workers, allocations, baselines, allocationHistory = [] } = workflow
   const selectedOption = options?.workers.find(row => row.workerId === newWorkerId)
   const eligibleOptions = options?.workers.filter(row => row.eligible) || []
   const ineligibleOptions = options?.workers.filter(row => !row.eligible) || []
   const exceedsCapacity = selectedOption?.remainingHours != null && Number(newHours) > selectedOption.remainingHours
+  const approvedActivity = baselines[0]?.taskSnapshot
+  const canAllocateToTask = Boolean(approvedActivity && !approvedActivity.isMilestone && task.status === 'WORKING')
+  const needsAvailability = ineligibleOptions.some(row => row.flags.includes('AVAILABILITY_UNKNOWN'))
+  const allocationGuidance = !newWorkDate ? 'Choose a date first.'
+    : optionsLoading ? 'Checking workers for this date.'
+      : !options ? ''
+        : !selectedOption ? 'Choose an eligible worker.'
+          : !newHours ? 'Enter the hours to assign.'
+            : exceedsCapacity ? 'Reduce the hours to the remaining amount shown above.' : ''
+  const showAvailability = () => {
+    if (availabilityRef.current) {
+      availabilityRef.current.open = true
+      availabilityRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
 
   const optionMessages = {
     OUTSIDE_APPROVED_DATES: 'Date is outside approved schedule',
@@ -29,6 +45,7 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
     FULLY_ALLOCATED: 'No hours remain on date'
   }
 
+  // Explain eligibility before submission; the API rechecks all allocation rules when saving.
   useEffect(() => {
     if (!availWorkerId && workers.length) setAvailWorkerId(workers[0].sharedId)
   }, [workers, availWorkerId])
@@ -41,6 +58,7 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
     const controller = new AbortController()
     setOptionsLoading(true)
     setOptionsError('')
+    setOptions(null)
     call(`/tasks/${encodeURIComponent(task.sharedId ?? task.id)}/workforce-options?date=${encodeURIComponent(newWorkDate)}`, { token, signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) { setOptions(result); setOptionsError('') } })
       .catch(error => { if (!controller.signal.aborted) setOptionsError(error.message) })
@@ -49,7 +67,7 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
   }, [newWorkDate, task.id, task.sharedId, workflow.permissions.allocate, token, optionsRetry])
 
   return <section>
-    <h3>Worker allocations ({allocations.length})</h3>
+    <h3>Assigned workers ({allocations.length})</h3>
     {allocations.length ? <div className="report-table-wrap"><table className="stack-mobile">
       <thead><tr><th scope="col">ID</th><th scope="col">Worker</th><th scope="col">Work date</th><th scope="col">Hours</th>{workflow.permissions.allocate && <th scope="col">Actions</th>}</tr></thead>
       <tbody>{allocations.map(row => {
@@ -65,7 +83,9 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
       {workflow.permissions.allocate && editorOpen && <tr className="table-detail-row"><td colSpan="5"><div className="table-detail-panel" id={editorId}>
           <div className="table-detail-heading"><strong>Edit allocation #{row.id}</strong><span className="explanation">Change the assignment or cancel it with a reason</span></div>
           <div className="table-detail-form-grid">
-            <ActionForm button="Save change" icon="check" busy={busy} onSave={async values => {
+            <ActionForm button="Save change" icon="check" busy={busy}
+              onErrorAction={error => error.code === 'ALLOCATION_HAS_UPDATES' && openSite ? { label: 'Review site update', action: openSite } : null}
+              onSave={async values => {
               await mutate(`/allocations/${row.id}`, 'PATCH', {
                 workerId: values.get('workerId'), workDate: values.get('workDate'),
                 hours: Number(values.get('hours')), reason: values.get('reason').trim()
@@ -79,7 +99,9 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
               <label>Hours<input name="hours" type="number" min="0.01" step="0.01" defaultValue={row.allocatedHours} required /></label>
               <label>Reason for allocation change<input name="reason" required /></label>
             </ActionForm>
-            <ActionForm button="Cancel allocation" icon="x" busy={busy} onSave={async values => {
+            <ActionForm button="Cancel allocation" icon="x" busy={busy}
+              onErrorAction={error => error.code === 'ALLOCATION_HAS_UPDATES' && openSite ? { label: 'Review site update', action: openSite } : null}
+              onSave={async values => {
               await mutate(`/allocations/${row.id}/cancel`, 'POST', { reason: values.get('reason').trim() })
               return 'Allocation cancelled.'
             }}>
@@ -88,7 +110,7 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
           </div>
       </div></td></tr>}
       </Fragment>})}</tbody>
-    </table></div> : <p className="empty-state">No workers allocated to this activity yet.</p>}
+    </table></div> : <p className="empty-state">No workers assigned to this activity yet.</p>}
 
     {workflow.permissions.allocate && allocationHistory.length > 0 && <details className="action-panel">
       <summary>Allocation history ({allocationHistory.length})</summary>
@@ -110,16 +132,25 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
       </table></div>
     </details>}
 
-    {workflow.permissions.allocate && baselines.length > 0 && workers.length > 0 && <div className="allocation-form">
-      <h4>New allocation</h4>
-      <p><strong>Required skills:</strong> {task.skillNames?.join(', ') || 'None'} · <strong>Approved window:</strong> {day(baselines[0].taskSnapshot?.startDate) || 'Not included'} to {day(baselines[0].taskSnapshot?.finishDate) || 'Not included'}.</p>
-      <ol className="allocation-steps">
-        <li>Choose a date inside the approved schedule.</li>
-        <li>Select a worker who has the required skills and available hours.</li>
-        <li>Enter hours within that worker's remaining capacity.</li>
-      </ol>
+    {workflow.permissions.allocate && baselines.length > 0 && !approvedActivity && <div className="next-step">
+      <strong>This activity is not in the approved schedule</strong>
+      <p>Approve a new schedule version containing this activity before assigning workers.</p>
+      {openBaseline && <button type="button" onClick={openBaseline}>Review schedule for approval</button>}
+    </div>}
+    {workflow.permissions.allocate && approvedActivity?.isMilestone && <div className="next-step">
+      <strong>This activity is a milestone</strong><p>Milestones have no worker hours to assign.</p>
+    </div>}
+    {workflow.permissions.allocate && task.status !== 'WORKING' && <div className="next-step">
+      <strong>This activity is inactive</strong><p>Reactivate it in Planning before assigning workers.</p>
+    </div>}
+    {workflow.permissions.allocate && canAllocateToTask && !workers.length && <div className="next-step">
+      <strong>No workers available to select</strong><p>Add workers to the system before assigning them to this activity.</p>
+    </div>}
+    {workflow.permissions.allocate && canAllocateToTask && workers.length > 0 && <div className="allocation-form">
+      <h4>Assign a worker</h4>
+      <p><strong>Required skills:</strong> {task.skillNames?.join(', ') || 'None'} · <strong>Approved dates:</strong> {readableDay(approvedActivity.startDate)} to {readableDay(approvedActivity.finishDate)}.</p>
 
-      <ActionForm button="Allocate worker" icon="userPlus" busy={busy}
+      <ActionForm button="Assign worker" icon="userPlus" busy={busy}
         submitDisabled={!selectedOption?.eligible || exceedsCapacity || !Number(newHours) || Number(newHours) <= 0}
         onSave={async () => {
           await mutate('/allocations', 'POST', {
@@ -132,11 +163,11 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
           setNewWorkDate('')
           setNewHours('')
           setOptions(null)
-          return 'Worker allocated.'
+          return 'Worker assigned.'
         }}>
-        <label>Allocation date<input name="workDate" type="date" value={newWorkDate}
-          min={day(baselines[0].taskSnapshot?.startDate) || undefined}
-          max={day(baselines[0].taskSnapshot?.finishDate) || undefined}
+        <label>Work date<input name="workDate" type="date" value={newWorkDate}
+          min={day(approvedActivity.startDate)}
+          max={day(approvedActivity.finishDate)}
           onChange={event => {
             const nextDate = event.target.value
             if (nextDate !== newWorkDate) {
@@ -149,8 +180,8 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
           }} required /></label>
         {newWorkDate && <div className="allocation-check">
           <div aria-live="polite" className="explanation">
-            {optionsLoading && !optionsError && <div className="inline-loading"><Spinner /><span>Checking worker skills and availability for {newWorkDate}...</span></div>}
-            {!optionsLoading && options && <span>Eligibility checked for {newWorkDate}: {options.workers.filter(w => w.eligible).length} eligible worker(s).</span>}
+            {optionsLoading && !optionsError && <div className="inline-loading"><Spinner /><span>Checking worker skills and availability for {readableDay(newWorkDate)}...</span></div>}
+            {!optionsLoading && options && <span>Eligibility checked for {readableDay(newWorkDate)}: {options.workers.filter(w => w.eligible).length} eligible worker(s).</span>}
           </div>
           {optionsLoading && !optionsError && <SkeletonLines count={2} label="Checking worker availability" />}
           {optionsError && <StatusBanner kind="error" message={optionsError} actionLabel="Retry" onAction={() => setOptionsRetry(n => n + 1)} />}
@@ -171,32 +202,35 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
               </tr>
             })}</tbody>
           </table></div>}
-          {options && !optionsLoading && !eligibleOptions.length && <StatusBanner kind="info" message="No worker is eligible on this date. Choose another date or update worker availability." />}
-          {ineligibleOptions.length > 0 && <details className="eligibility-exclusions">
+          {options && !optionsLoading && !eligibleOptions.length && <StatusBanner kind="info" message="No worker can be assigned on this date. See each reason below, or choose another date." />}
+          {ineligibleOptions.length > 0 && (eligibleOptions.length > 0 ? <details className="eligibility-exclusions">
             <summary>Why {ineligibleOptions.length} other worker{ineligibleOptions.length === 1 ? '' : 's'} cannot be selected</summary>
             <ul>{ineligibleOptions.map(row => <li key={row.workerId}><strong>{row.label} ({row.workerId}):</strong> {row.flags.map(flag => optionMessages[flag] || flag).join('; ')}</li>)}</ul>
-          </details>}
+          </details> : <div className="eligibility-exclusions"><strong>Why workers are unavailable</strong>
+            <ul>{ineligibleOptions.map(row => <li key={row.workerId}><strong>{row.label} ({row.workerId}):</strong> {row.flags.map(flag => optionMessages[flag] || flag).join('; ')}</li>)}</ul>
+            {needsAvailability && <button type="button" onClick={showAvailability}>Set worker availability</button>}
+          </div>)}
         </div>}
-        {selectedOption && <label>Allocation hours<input name="hours" type="number" min="0.01" step="0.01" value={newHours}
+        {selectedOption && <label>Hours to assign<input name="hours" type="number" min="0.01" step="0.01" value={newHours}
           aria-invalid={exceedsCapacity || undefined} aria-describedby="allocation-hours-guidance"
           onChange={event => setNewHours(event.target.value)} required />
           <span id="allocation-hours-guidance" className={exceedsCapacity ? 'field-error' : 'field-hint'}>
             {exceedsCapacity
               ? `Enter no more than ${selectedOption.remainingHours} hours. ${newHours} hours exceeds the remaining capacity.`
-              : `${selectedOption.label} has ${selectedOption.remainingHours} hours remaining on ${newWorkDate}.`}
+              : `${selectedOption.label} has ${selectedOption.remainingHours} hours remaining on ${readableDay(newWorkDate)}.`}
           </span>
         </label>}
+        {allocationGuidance && <p className="form-guidance" role="status">{allocationGuidance}</p>}
       </ActionForm>
-      <p className="explanation">Cross-project capacity is re-checked on save.</p>
     </div>}
 
     {workflow.permissions.allocate && !baselines.length && <div className="next-step">
-      <strong>Approved baseline required</strong>
-      <p>Approve a project baseline before allocating workers to this activity.</p>
-      {openBaseline && <button type="button" onClick={openBaseline}><Icon name="arrowRight" />Go to Approve schedule</button>}
+      <strong>Approve the schedule first</strong>
+      <p>A project manager must approve a schedule containing this activity before assigning workers.</p>
+      {openBaseline && <button type="button" onClick={openBaseline}><Icon name="arrowRight" />Review schedule for approval</button>}
     </div>}
 
-    {workflow.permissions.allocate && <details className="action-panel">
+    {workflow.permissions.allocate && <details ref={availabilityRef} className="action-panel">
       <summary>Update worker availability</summary>
       <p>Declare how many hours a worker can work on a date (capped by their daily capacity; undeclared dates cannot be allocated).</p>
       <ActionForm button="Save availability" icon="calendar" busy={busy} onSave={async values => {
@@ -204,8 +238,9 @@ export function Workforce({ workflow, busy, mutate, token, openBaseline }) {
           availableHours: Number(values.get('availableHours')),
           reason: values.get('reason').trim()
         })
+        setOptionsRetry(n => n + 1)
         return result.affected
-          ? `${result.allocatedHours} allocated hours now exceed ${result.capacityHours} available hours. Review ${result.impactedAllocations.length} allocation(s).`
+          ? `${result.allocatedHours} assigned hours now exceed ${result.capacityHours} available hours on ${readableDay(result.workDate)}. Review ${result.impactedAllocations.map(row => `allocation #${row.allocationId} (${row.taskId})`).join(', ')}.`
           : 'Availability change saved. No allocation is over capacity.'
       }}>
         <label>Worker<select name="workerId" value={availWorkerId} onChange={event => setAvailWorkerId(event.target.value)} required>

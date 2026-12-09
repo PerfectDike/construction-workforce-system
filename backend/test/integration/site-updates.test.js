@@ -14,6 +14,7 @@ dbSuite('site-update approval with the connected allocation', () => {
     allocation = await createT102Allocation(api, manager)
   })
   afterAll(async () => prisma.$disconnect())
+  // Try self-approval, then verify an approved correction supersedes rather than erases the original.
   test('a correction is pending until a manager approves it; a viewer can read', async () => {
     const original = await api('post', '/api/site-updates', officer).send({ allocationId: allocation.id, workDate: '2026-11-04', recordedHours: 4 })
     expect(original.status).toBe(201)
@@ -29,6 +30,7 @@ dbSuite('site-update approval with the connected allocation', () => {
     expect(result.body.map(x => Number(x.recordedHours))).toEqual([3])
     expect((await prisma.siteUpdate.findUnique({ where: { id: original.body.id } })).status).toBe('SUPERSEDED')
   })
+  // Inject duplicate and unauthorized decisions; the report must keep reflecting the current approved entry.
   test('rejects a correction without changing the report, then withdraws a later approval', async () => {
     const current = await prisma.siteUpdate.findFirstOrThrow({
       where: { allocationId: allocation.id, status: 'APPROVED', isCurrent: true }
@@ -116,6 +118,7 @@ dbSuite('site-update approval with the connected allocation', () => {
     expect(blockedCancel.body.error.code).toBe('ALLOCATION_HAS_UPDATES')
   })
 
+  // Reject hours on a progress-only update and verify progress-only reports retain null hours.
   test('approves and corrects progress without inventing worker hours', async () => {
     const input = { taskId: 'T105', workDate: '2026-11-05', progressPercent: 40 }
     expect((await api('post', '/api/site-updates', officer).send({ taskId: 'T105', workDate: input.workDate })).status).toBe(422)

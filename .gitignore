@@ -8,10 +8,23 @@ coverage/
 
 # Local configuration and tooling
 .env
+.env*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
 backend/.env
+.test-mail/
 backend/.test-mail/
 .playwright-cli/
+output/
+tools/
+.vercel
 .vercel/
+.agents/
+.claude/
+.cursor/
+.devin/
+.artifact-tracker/
 backend/.agents/
 backend/.claude/
 backend/.cursor/
@@ -19,13 +32,13 @@ backend/.devin/
 
 # Local PostgreSQL volume
 .postgres-data/
-
 .workforce-postgres-data/
 
 # Local verification notes
 /FOUNDATION-CHECK.md
+docs/
 
 # Local IDE and OS files
-docs/
-.vercel
-.env*
+.vscode/
+.DS_Store
+Thumbs.db

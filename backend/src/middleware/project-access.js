@@ -1,6 +1,7 @@
 ﻿const { prisma } = require('../db')
 
 async function requireProject(actor, projectId, allowedRoles = []) {
+  // Resolve the project-specific role here; navigation visibility alone never grants access.
   const userId = Number(actor.sub)
   if (!Number.isInteger(userId)) throw Object.assign(new Error('Invalid account'), { status: 401 })
   const user = await prisma.user.findUnique({ where: { id: userId }, include: { role: true } })

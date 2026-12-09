@@ -11,6 +11,18 @@
       "name": "Oak Street Retail Unit Refurbishment",
       "description": "Small retail unit survey, electrical first fix and internal finishes",
       "currentBaselineId": "B003"
+    },
+    {
+      "projectId": "P003",
+      "name": "Maple Avenue Residential Extension",
+      "description": "Residential extension with landscaping and external works",
+      "currentBaselineId": null
+    },
+    {
+      "projectId": "P004",
+      "name": "Pine Crescent Office Fit-Out",
+      "description": "Office fit-out with partitioning, electrical and finishes",
+      "currentBaselineId": null
     }
   ],
   "tasks": [

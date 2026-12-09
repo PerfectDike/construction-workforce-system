@@ -22,6 +22,7 @@ dbSuite('reports for the connected scenario', () => {
     expect(approved.status).toBe(200)
   }, 30000)
   afterAll(async () => prisma.$disconnect())
+  // Confirm source traceability and that an explicit zero differs from missing data.
   test('shows variance and source records, and distinguishes zero from missing', async () => {
     const report = await api('get', '/api/reports/tasks/T102', viewer)
     expect(report.status).toBe(200)
@@ -41,6 +42,7 @@ dbSuite('reports for the connected scenario', () => {
     expect(shown.body.hoursStatus).toBe('reported')
   })
 
+  // Inject a cross-project access attempt and verify permitted report figures trace back to source rows.
   test('lists only permitted projects and traces a project period report to records', async () => {
     const projects = await api('get', '/api/projects', viewer)
     expect(projects.status).toBe(200)

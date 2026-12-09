@@ -1,5 +1,8 @@
+-- Reject inverted schedule dates and milestones spanning more than one day.
 ALTER TABLE "Task" ADD CONSTRAINT "task_date_order" CHECK ("finishDate" >= "startDate" AND (NOT "isMilestone" OR "startDate" = "finishDate"));
 ALTER TABLE "BaselineTask" ADD CONSTRAINT "baseline_task_date_order" CHECK ("finishDate" >= "startDate" AND (NOT "isMilestone" OR "startDate" = "finishDate"));
+
+-- Protect approved schedule snapshots even when writes bypass the application API.
 CREATE FUNCTION reject_baseline_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'Approved baselines are read-only';

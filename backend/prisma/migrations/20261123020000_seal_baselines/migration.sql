@@ -1,3 +1,4 @@
+-- Permit sealing once, then reject edits, deletes, or new rows in sealed snapshots.
 ALTER TABLE "Baseline" ADD COLUMN "sealedAt" TIMESTAMP(3);
 
 DROP TRIGGER "protect_baseline" ON "Baseline";
