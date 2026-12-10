@@ -2,11 +2,11 @@ function toDate(value) {
   // Treat schedule dates as UTC calendar days so local time zones cannot shift them.
   if (value instanceof Date) return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw Object.assign(new Error('Invalid calendar date'), { status: 422, code: 'INVALID_DATE' })
+    throw Object.assign(new Error('Enter a valid date.'), { status: 422, code: 'INVALID_DATE' })
   }
   const date = new Date(`${value}T00:00:00.000Z`)
   if (Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== value) {
-    throw Object.assign(new Error('Invalid calendar date'), { status: 422, code: 'INVALID_DATE' })
+    throw Object.assign(new Error('Enter a valid date.'), { status: 422, code: 'INVALID_DATE' })
   }
   return date
 }

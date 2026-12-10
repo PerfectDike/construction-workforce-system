@@ -6,7 +6,21 @@ function statusPresentation(row) {
   if (row.overdue) return { tone: 'danger', text: 'Overdue' }
   if (row.status === 'finished') return { tone: 'ok', text: 'Finished' }
   if (row.status === 'unfinished') return { tone: 'warn', text: 'In progress' }
-  return { tone: 'muted', text: 'Not reported' }
+  return { tone: 'muted', text: 'No update yet' }
+}
+
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
+
+function localToday() {
+  const now = new Date()
+  const pad = value => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+function daysPast(finishIso, asOfIso) {
+  const from = Date.parse(`${day(finishIso)}T00:00:00Z`)
+  const to = Date.parse(`${asOfIso}T00:00:00Z`)
+  return Number.isFinite(from) && Number.isFinite(to) ? Math.max(0, Math.round((to - from) / 86400000)) : null
 }
 
 function summarizeRowExplanation(row) {
@@ -14,50 +28,48 @@ function summarizeRowExplanation(row) {
   if (row.status === 'finished') {
     const finishText = readableDay(row.actualFinish) || day(row.actualFinish)
     const timing = row.finishVarianceDays == null ? '' : ` (${formatVarianceLabel(row.finishVarianceDays).toLowerCase()})`
-    parts.push(`Completed on ${finishText}${timing}.`)
+    parts.push(`Finished on ${finishText}${timing}.`)
   } else if (row.overdue) {
-    parts.push(`Past planned finish date (${readableDay(row.baselineFinish) || day(row.baselineFinish)}) and not marked finished yet.`)
+    parts.push(`Past its planned finish (${readableDay(row.baselineFinish) || day(row.baselineFinish)}) and not finished yet.`)
   } else if (row.status === 'unfinished') {
-    parts.push(`Work is in progress (${row.progressPercent ?? 0}% complete).`)
+    parts.push(`In progress: ${row.progressPercent ?? 0}% complete.`)
   } else {
-    parts.push('No approved site progress has been recorded yet.')
+    parts.push('No progress has been reported yet.')
   }
 
   const allocs = row.sources?.allocations || []
   const updates = row.sources?.updates || []
   if (!allocs.length) {
-    parts.push('No worker shifts were booked in this date range.')
+    parts.push('No workers were booked in this period.')
   } else {
     const reportedShiftIds = new Set(updates.filter(u => u.allocationId && u.recordedHours != null).map(u => u.allocationId))
     const reportedCount = allocs.filter(a => reportedShiftIds.has(a.id)).length
     const unreportedCount = allocs.length - reportedCount
     if (unreportedCount > 0 && reportedCount > 0) {
-      parts.push(`${allocs.length} worker shift(s) totalling ${row.plannedHours} h were booked: ${reportedCount} shift(s) have approved hours (${row.recordedHours ?? 0} h), while ${unreportedCount} shift(s) have no hours reported yet.`)
+      parts.push(`${plural(allocs.length, 'worker booking', 'worker bookings')} (${row.plannedHours} h) in this period. ${reportedCount} ${reportedCount === 1 ? 'has' : 'have'} approved hours (${row.recordedHours ?? 0} h). ${unreportedCount} ${unreportedCount === 1 ? 'has' : 'have'} no hours reported yet.`)
     } else if (unreportedCount > 0) {
-      parts.push(`${allocs.length} worker shift(s) totalling ${row.plannedHours} h were booked, and none have approved hours recorded yet.`)
+      parts.push(`${plural(allocs.length, 'worker booking', 'worker bookings')} (${row.plannedHours} h) in this period. None have approved hours yet.`)
     } else {
-      parts.push(`All ${allocs.length} booked worker shift(s) (${row.plannedHours} h planned) have approved hours recorded (${row.recordedHours ?? 0} h total).`)
+      parts.push(`${plural(allocs.length, 'worker booking', 'worker bookings')} (${row.plannedHours} h) in this period. All have approved hours (${row.recordedHours ?? 0} h in total).`)
     }
   }
   return parts.join(' ')
 }
 
 function formatShiftLine(alloc, updates = []) {
-  const who = alloc.workerLabel
-    ? `${alloc.workerLabel}${alloc.workerSharedId ? ` (${alloc.workerSharedId})` : ''}`
-    : `Booking #${alloc.id}`
+  const who = alloc.workerLabel || 'A worker'
   const when = readableDay(alloc.workDate) || day(alloc.workDate)
   const matchingUpdate = updates.find(u => u.allocationId === alloc.id && u.recordedHours != null)
   const reportNote = matchingUpdate
     ? `${matchingUpdate.recordedHours} h approved`
-    : 'hours not reported yet'
+    : 'no hours reported yet'
   return `${who} · ${when} · ${alloc.allocatedHours} h booked (${reportNote})`
 }
 
 function formatUpdateLine(upd) {
   const when = readableDay(upd.workDate) || day(upd.workDate)
   const who = upd.allocationId
-    ? (upd.workerLabel ? `${upd.workerLabel}: ` : 'Assigned worker: ')
+    ? (upd.workerLabel ? `${upd.workerLabel}: ` : 'Worker hours: ')
     : 'Activity progress: '
   const details = [
     upd.recordedHours == null ? null : `${upd.recordedHours} h worked`,
@@ -65,7 +77,7 @@ function formatUpdateLine(upd) {
     upd.actualFinishDate ? `finished ${readableDay(upd.actualFinishDate) || day(upd.actualFinishDate)}` : null
   ].filter(Boolean).join(' · ')
   const author = upd.authorLabel ? ` (by ${upd.authorLabel})` : ''
-  return `${when} · ${who}${details || 'Approved update'}${author}`
+  return `${when} · ${who}${details || 'Approved report'}${author}`
 }
 
 export function TaskReport({ workflow, token, baselineId, syncTick = 0 }) {
@@ -91,36 +103,36 @@ export function TaskReport({ workflow, token, baselineId, syncTick = 0 }) {
 
   return <section>
     <h3>Activity report</h3>
-    {!baselines.length && <p>Approve a project schedule to view the activity report.</p>}
+    {!baselines.length && <p>The activity report appears once the schedule is approved.</p>}
     {loading && !report && <SkeletonLines count={4} label="Loading activity report" />}
     {error && <StatusBanner kind="error" message={error} actionLabel="Retry" onAction={() => setRetryTick(n => n + 1)} />}
     {baselines.length > 0 && report && <>
-      <p className="explanation">Compared against Approved Schedule Version {report.baselineVersion}.</p>
+      <p className="explanation">Compared with plan version {report.baselineVersion}.</p>
       <div className="metric-grid">
-        <div className="metric"><span>Progress</span><strong>{report.progressPercent == null ? 'Not reported' : `${report.progressPercent}%`}</strong></div>
-        <div className="metric"><span>Planned finish</span><strong>{readableDay(report.baselineFinish) || 'New'}</strong></div>
-        <div className="metric"><span>Actual finish</span><strong>{readableDay(report.actualFinish) || 'Not reported'}</strong></div>
+        <div className="metric"><span>Progress</span><strong>{report.progressPercent == null ? 'No update yet' : `${report.progressPercent}%`}</strong></div>
+        <div className="metric"><span>Planned finish</span><strong>{readableDay(report.baselineFinish) || 'Not in plan'}</strong></div>
+        <div className="metric"><span>Actual finish</span><strong>{readableDay(report.actualFinish) || 'Not finished'}</strong></div>
         <div className="metric"><span>Timing</span><strong>{formatVarianceLabel(report.finishVarianceDays)}</strong></div>
-        <div className="metric"><span>Planned hours</span><strong>{report.plannedHours} h</strong></div>
-        <div className="metric"><span>Approved hours</span><strong>{report.recordedHours == null ? 'Not reported' : `${report.recordedHours} h`}</strong></div>
+        <div className="metric"><span>Hours booked</span><strong>{report.plannedHours} h</strong></div>
+        <div className="metric"><span>Hours worked (approved)</span><strong>{report.recordedHours == null ? 'None approved yet' : `${report.recordedHours} h`}</strong></div>
       </div>
       <details className="action-panel" open>
-        <summary>How these figures were calculated</summary>
+        <summary>Where these numbers come from</summary>
         <div className="source-records-grid" style={{ marginTop: '.75rem' }}>
           <div>
-            <h4>Planned schedule (Version {report.baselineVersion})</h4>
+            <h4>Plan (version {report.baselineVersion})</h4>
             {report.sources.baselineTask
               ? <p>{readableDay(report.sources.baselineTask.startDate)} to {readableDay(report.sources.baselineTask.finishDate)}</p>
-              : <p>Activity was added after Version {report.baselineVersion}.</p>}
+              : <p>This activity was added after version {report.baselineVersion}.</p>}
           </div>
           <div>
-            <h4>Booked worker shifts ({report.plannedHours} h)</h4>
+            <h4>Workers booked ({report.plannedHours} h)</h4>
             {report.sources.allocations.length
               ? <ul>{report.sources.allocations.map(row => <li key={row.id}>{formatShiftLine(row, report.sources.updates)}</li>)}</ul>
-              : <p className="explanation">No worker shifts booked.</p>}
+              : <p className="explanation">No workers booked.</p>}
           </div>
           <div>
-            <h4>Approved site reports ({report.recordedHours == null ? 'None yet' : `${report.recordedHours} h`})</h4>
+            <h4>Approved site reports ({report.recordedHours == null ? 'none yet' : `${report.recordedHours} h`})</h4>
             {report.sources.updates.length
               ? <ul>{report.sources.updates.map(row => <li key={row.id}>{formatUpdateLine(row)}</li>)}</ul>
               : <p className="explanation">No approved site reports yet.</p>}
@@ -135,7 +147,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
   const [baselines, setBaselines] = useState([])
   const [baselinesLoaded, setBaselinesLoaded] = useState(false)
   const [baselineRetry, setBaselineRetry] = useState(0)
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10))
+  const [asOf, setAsOf] = useState(localToday)
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [report, setReport] = useState(null)
@@ -190,9 +202,10 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
     const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `CWS-${report.project.sharedId}-version-${report.baseline.versionNo}-${report.reportDate}.csv`
+    const projectName = String(report.project.name || report.project.sharedId).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    link.download = `${projectName}-progress-${report.reportDate}.csv`
     link.click()
-    setCsvNotice('CSV report downloaded.')
+    setCsvNotice('Downloaded. The spreadsheet lists every activity as at the date you chose.')
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
@@ -265,20 +278,26 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
     return matchStatus && matchText
   }) : []
   const pager = usePagination(filteredTasks, 25)
+  const noUpdateCount = report ? report.tasks.filter(row => row.status === 'not_reported').length : 0
+  const finishedCount = report ? (report.totals.finished ?? report.tasks.filter(row => row.status === 'finished').length) : 0
+  const percentFinished = report && report.totals.taskCount ? Math.round(finishedCount / report.totals.taskCount * 100) : 0
 
   return <section>
     <div className="section-head-row">
       <div>
         <p className="eyebrow">{mode === 'overview' ? 'Project overview' : 'Project report'}</p>
-        <h2>{mode === 'overview' ? 'Where things stand & next step' : 'Schedule progress and hours report'}</h2>
+        <h2>{mode === 'overview' ? 'Project status' : 'Progress and hours'}</h2>
       </div>
-      {mode === 'reports' && report && <button type="button" onClick={downloadCsv}><Icon name="download" />Export CSV</button>}
+      {mode === 'reports' && report && <button type="button" onClick={downloadCsv}><Icon name="download" />Download spreadsheet</button>}
+      {mode === 'overview' && report && !canManage && projectRole !== 'SITE_OFFICER' && openReports && <button type="button" onClick={openReports}><Icon name="arrowRight" />View full report</button>}
     </div>
 
     {!baselinesLoaded ? <ReportSkeleton mode={mode} /> : !baselines.length && !error ? <>
       <div className="empty-state">
         <h3>No approved plan yet</h3>
-        <p>Start in Planning to review your draft activities and approve Version 1 of the project schedule. Once approved, Workforce, Site updates, and Reports all unlock.</p>
+        <p>{canManage
+          ? 'Approve the schedule in Planning first. After that you can book workers, receive site reports and see progress here.'
+          : 'The project plan has not been approved yet, so there is no progress to show. Check back after the project manager approves it.'}</p>
         {canManage && <button type="button" onClick={openPlanning}><Icon name="arrowRight" />Plan activities</button>}
       </div>
       {mode === 'overview' && teamMembers.length > 0 && <div className="sub-section-block">
@@ -290,72 +309,78 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
         </div>
       </div>}
     </> : baselines.length > 0 && <>
-      {mode === 'overview' && report && <div className="workflow-steps-strip" aria-label="Project workflow summary">
+      {mode === 'overview' && report && <div className={`status-summary${report.totals.overdue ? ' is-at-risk' : ''}`} role="status">
+        <strong>{report.totals.overdue ? `${plural(report.totals.overdue, 'activity is', 'activities are')} overdue` : 'Nothing is overdue'}</strong>
+        <span>{finishedCount} of {report.totals.taskCount} activities finished{noUpdateCount ? `, ${noUpdateCount} with no update yet` : ''}.</span>
+        <div className="progress-track" aria-hidden="true"><span style={{ width: `${percentFinished}%` }} /></div>
+      </div>}
+
+      {mode === 'overview' && report && canManage && <div className="workflow-steps-strip" aria-label="Project workflow summary">
         <div className="workflow-step-card is-done">
-          <span className="step-kicker">1 · Schedule</span>
+          <span className="step-kicker">1 · Plan</span>
           <strong>Version {report.baseline.versionNo} approved</strong>
-          <span>{report.totals.taskCount} activities locked</span>
+          <span>{plural(report.totals.taskCount, 'activity', 'activities')}</span>
         </div>
         <div className={`workflow-step-card${unassignedTaskCount === 0 ? ' is-done' : ' is-active'}`}>
-          <span className="step-kicker">2 · Workforce</span>
+          <span className="step-kicker">2 · Workers</span>
           <strong>{report.totals.plannedHours} h booked</strong>
-          <span>{unassignedTaskCount ? `${unassignedTaskCount} need workers` : 'All work activities staffed'}</span>
+          <span>{unassignedTaskCount ? `${unassignedTaskCount} need workers` : 'Every activity has workers'}</span>
         </div>
         <div className={`workflow-step-card${pendingUpdates.length > 0 ? ' is-active' : ''}`}>
-          <span className="step-kicker">3 · Site updates</span>
-          <strong>{pendingUpdates.length ? `${pendingUpdates.length} awaiting review` : `${report.totals.finished} finished`}</strong>
+          <span className="step-kicker">3 · Site reports</span>
+          <strong>{pendingUpdates.length ? `${pendingUpdates.length} waiting for review` : `${report.totals.finished} finished`}</strong>
           <span>{report.totals.recordedHours == null ? 'No hours approved yet' : `${report.totals.recordedHours} h approved`}</span>
         </div>
       </div>}
 
-      {mode === 'overview' && report && <div className="next-step">
+      {mode === 'overview' && report && (canManage || projectRole === 'SITE_OFFICER') && <div className="next-step">
         {canManage && pendingUpdates.length > 0 ? <>
-          <strong>Recommended next step: Approve or reject pending site updates</strong>
-          <p>{pendingUpdates.length} field update{pendingUpdates.length === 1 ? ' is' : 's are'} waiting for your review before appearing in Reports.</p>
-          <button type="button" onClick={openSite}><Icon name="arrowRight" />Review updates</button>
+          <strong>Next: review site reports</strong>
+          <p>{plural(pendingUpdates.length, 'site report is', 'site reports are')} waiting for your decision before {pendingUpdates.length === 1 ? 'it counts' : 'they count'} in Reports.</p>
+          <button type="button" onClick={openSite}><Icon name="arrowRight" />Review site reports</button>
         </> : canManage && unassignedTaskCount > 0 ? <>
-          <strong>Recommended next step: Assign workers to activities</strong>
-          <p>{unassignedTaskCount} approved work {unassignedTaskCount === 1 ? 'activity still needs' : 'activities still need'} a worker booking.</p>
-          <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Open workforce</button>
+          <strong>Next: book workers</strong>
+          <p>{plural(unassignedTaskCount, 'activity still needs', 'activities still need')} a worker booked.</p>
+          <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Book workers</button>
         </> : canManage && report.tasks.every(row => row.status === 'not_reported') ? <>
-          <strong>Waiting on site updates</strong>
-          <p>The schedule is approved and workers are booked. Site Officers can now submit progress or hours.</p>
-          <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Review allocations</button>
-        </> : projectRole === 'SITE_OFFICER' ? <>
-          <strong>Start here: Report site work</strong>
-          <p>Open Site updates to submit percentage progress or record hours worked against an assigned shift.</p>
-          <button type="button" onClick={openSite}><Icon name="arrowRight" />Open site updates</button>
+          <strong>Waiting for site reports</strong>
+          <p>The schedule is approved and workers are booked. Site officers can now send progress or hours.</p>
+          <button type="button" onClick={openWorkforce}><Icon name="arrowRight" />Review bookings</button>
+        </> : canManage ? <>
+          <strong>See the full report</strong>
+          <p>Compare each activity&rsquo;s planned finish with its actual progress, or download a spreadsheet.</p>
+          <button type="button" onClick={openReports}><Icon name="arrowRight" />View full report</button>
         </> : <>
-          <strong>Inspect detailed project report</strong>
-          <p>Open Reports to compare planned finish dates against actual progress, check timing, or export CSV.</p>
-          <button type="button" onClick={openReports}><Icon name="arrowRight" />Open reports</button>
+          <strong>Start here: report site work</strong>
+          <p>Open Site updates to send progress, or the hours a worker did.</p>
+          <button type="button" onClick={openSite}><Icon name="arrowRight" />Open site updates</button>
         </>}
       </div>}
 
       {mode === 'reports' && canManage && pendingUpdates.length > 0 && <StatusBanner kind="info"
-        message={`${pendingUpdates.length} submitted site update${pendingUpdates.length === 1 ? ' is' : 's are'} awaiting your approval and not counted in approved totals yet.`}
-        actionLabel="Review updates"
+        message={`${plural(pendingUpdates.length, 'site report is', 'site reports are')} waiting for your approval and not counted in the totals yet.`}
+        actionLabel="Review site reports"
         onAction={openSite} />}
 
       <div className="guided-step-box">
-        <div className="report-controls">
-          <label>Compare against approved schedule<select value={baselineId} onChange={event => { setBaselineId(event.target.value) }}>
-            <option value="">Latest approved (Version {baselines[0].versionNo})</option>
-            {baselines.map(row => <option key={row.id} value={row.id}>Version {row.versionNo} · approved {day(row.approvedAt)}</option>)}
+        {(canManage || mode === 'reports') && <div className="report-controls">
+          <label>Compare with plan<select value={baselineId} onChange={event => { setBaselineId(event.target.value) }}>
+            <option value="">Latest plan (version {baselines[0].versionNo})</option>
+            {baselines.map(row => <option key={row.id} value={row.id}>Version {row.versionNo} · approved {readableDay(row.approvedAt)}</option>)}
           </select></label>
-          <label>Report as-of date<input type="date" value={asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setAsOf(event.target.value) }} required /></label>
-        </div>
+          <label>Status as at<input type="date" value={asOf} max={localToday()} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setAsOf(event.target.value) }} required /></label>
+        </div>}
         {mode === 'reports' && <details className="report-period-details">
           <summary>
-            Hours period: {report ? `${readableDay(report.from)} to ${readableDay(report.to)}` : 'Full schedule to report date'} (adjust date window)
+            Hours counted from {report ? `${readableDay(report.from)} to ${readableDay(report.to)}` : 'the start of the project to the date above'} (change)
           </summary>
           <div className="report-controls" style={{ marginTop: '.75rem' }}>
-            <label>Period start<input type="date" value={effectiveFrom} max={to || asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setFrom(event.target.value) }} /></label>
-            <label>Period end<input type="date" value={to} min={effectiveFrom || undefined} max={asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setTo(event.target.value) }} /></label>
+            <label>From<input type="date" value={effectiveFrom} max={to || asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setFrom(event.target.value) }} /></label>
+            <label>To<input type="date" value={to} min={effectiveFrom || undefined} max={asOf} onClick={e => e.currentTarget.showPicker?.()} onChange={event => { setTo(event.target.value) }} /></label>
             <div className="report-actions-row">
-              {earliestBaselineStart && <button type="button" onClick={() => { setFrom(''); setTo('') }}>Full schedule to date</button>}
-              <button type="button" onClick={() => { setFrom(`${asOf.slice(0, 7)}-01`); setTo(asOf) }}>Report month only</button>
-              {loading && <span className="inline-loading" role="status"><Spinner />Updating report...</span>}
+              {earliestBaselineStart && <button type="button" onClick={() => { setFrom(''); setTo('') }}>Whole project</button>}
+              <button type="button" onClick={() => { setFrom(`${asOf.slice(0, 7)}-01`); setTo(asOf) }}>This month</button>
+              {loading && <span className="inline-loading" role="status"><Spinner />Updating...</span>}
             </div>
           </div>
         </details>}
@@ -373,28 +398,32 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
         <div className="metric"><span>Finished</span><strong>{report.totals.finished ?? report.tasks.filter(row => row.status === 'finished').length}</strong></div>
         <div className="metric"><span>In progress</span><strong>{report.totals.unfinished}</strong></div>
         <div className="metric"><span>Overdue</span><strong>{report.totals.overdue}</strong></div>
-        <div className="metric metric-attention"><span>Not reported</span><strong>{report.tasks.filter(row => row.status === 'not_reported').length}</strong></div>
-        <div className="metric"><span>Planned hours</span><strong>{report.totals.plannedHours} h</strong></div>
-        <div className="metric"><span>Approved hours</span><strong>{report.totals.recordedHours == null ? 'Not reported' : `${report.totals.recordedHours} h`}</strong></div>
+        <div className="metric metric-attention"><span>No update yet</span><strong>{noUpdateCount}</strong></div>
+        <div className="metric"><span>Hours booked</span><strong>{report.totals.plannedHours} h</strong></div>
+        <div className="metric"><span>Hours worked (approved)</span><strong>{report.totals.recordedHours == null ? 'None approved yet' : `${report.totals.recordedHours} h`}</strong></div>
       </div>
 
       {mode === 'overview' && canManage && pendingUpdates.length > 0 && <div className="overview-list">
-        <h3>Pending site approvals ({pendingUpdates.length})</h3>
-        {pendingError && <StatusBanner kind="error" message={`Could not load pending approvals: ${pendingError}`} actionLabel="Retry" onAction={() => setPendingRetry(n => n + 1)} />}
+        <h3>Waiting for your approval ({pendingUpdates.length})</h3>
+        {pendingError && <StatusBanner kind="error" message={`Could not load the reports waiting for approval: ${pendingError}`} actionLabel="Retry" onAction={() => setPendingRetry(n => n + 1)} />}
         {!pendingError && <ul>{pendingUpdates.map(row => <li key={row.id}>
           <button type="button" className="text-button overview-task-link" onClick={event => openTask(row.taskId, 'site', event.currentTarget)}>{row.taskId} · {row.title}</button>
-          <span>{readableDay(row.workDate)}{row.recordedHours != null ? ` · ${row.recordedHours} h` : ''}{row.progressPercent != null ? ` · ${row.progressPercent}%` : ''} · by {row.author}</span>
+          <span>{readableDay(row.workDate)}{row.recordedHours != null ? ` · ${row.recordedHours} h` : ''}{row.progressPercent != null ? ` · ${row.progressPercent}%` : ''} · from {row.author}</span>
         </li>)}</ul>}
       </div>}
 
       {mode === 'overview' && <div className="overview-list">
-        <h3>Activities needing attention</h3>
-        <ul>{report.tasks.filter(row => row.overdue || row.status === 'not_reported').map(row => <li key={row.taskId}>
-          <button type="button" className="text-button overview-task-link" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>{row.taskId} · {row.title}</button>
-          <span><StatusBadge tone={row.overdue ? 'danger' : 'muted'}>{row.overdue ? 'Overdue' : 'Not reported'}</StatusBadge>
-            {row.progressPercent != null && ` · ${row.progressPercent}%`}</span>
-        </li>)}</ul>
-        {!report.tasks.some(row => row.overdue || row.status === 'not_reported') && <p>All activities are on track with reported progress.</p>}
+        <h3>Needs attention</h3>
+        <ul>{report.tasks.filter(row => row.overdue || row.status === 'not_reported').map(row => {
+          const late = row.overdue ? daysPast(row.baselineFinish, report.reportDate) : null
+          return <li key={row.taskId}>
+            <button type="button" className="text-button overview-task-link" onClick={event => openTask(row.taskId, undefined, event.currentTarget)}>{row.title} <span className="explanation">{row.taskId}</span></button>
+            <span><StatusBadge tone={row.overdue ? 'danger' : 'muted'}>{row.overdue ? 'Overdue' : 'No update yet'}</StatusBadge>
+              {late ? ` · ${plural(late, 'day', 'days')} late so far` : ''}
+              {row.progressPercent != null && ` · ${row.progressPercent}%`}</span>
+          </li>
+        })}</ul>
+        {!report.tasks.some(row => row.overdue || row.status === 'not_reported') && <p>Nothing is overdue and every activity has an update.</p>}
       </div>}
 
       {mode === 'overview' && teamMembers.length > 0 && <div className="sub-section-block">
@@ -409,22 +438,22 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
       {mode === 'reports' && <div className="sub-section-block">
         <div className="report-toolbar">
           <div className="report-filters" role="group" aria-label="Filter report activities">
-            {[['all', 'All'], ['finished', 'Finished'], ['unfinished', 'In progress'], ['overdue', 'Overdue'], ['not_reported', 'Not reported']].map(([key, label]) =>
+            {[['all', 'All'], ['finished', 'Finished'], ['unfinished', 'In progress'], ['overdue', 'Overdue'], ['not_reported', 'No update yet']].map(([key, label]) =>
               <button key={key} type="button" aria-pressed={statusFilter === key} onClick={() => { setStatusFilter(key); pager.setPage(1) }}>{label}</button>
             )}
           </div>
           <div className="report-search">
             <label htmlFor="report-activity-search" className="sr-only">Search report activities</label>
-            <input id="report-activity-search" type="search" value={searchQuery} onChange={event => { setSearchQuery(event.target.value); pager.setPage(1) }} placeholder="Search activity ID or title" />
+            <input id="report-activity-search" type="search" value={searchQuery} onChange={event => { setSearchQuery(event.target.value); pager.setPage(1) }} placeholder="Search by name or ID" />
           </div>
         </div>
-        <p className="explanation">Comparing approved site reports against Approved Schedule Version {report.baseline.versionNo} up to {readableDay(report.reportDate)}. Click &quot;Details&quot; on any row to see each worker booking and site report behind the numbers.</p>
+        <p className="explanation">Progress against plan version {report.baseline.versionNo}, as at {readableDay(report.reportDate)}. Choose &ldquo;Details&rdquo; (or &ldquo;View activity&rdquo; on a phone) to see where the numbers come from.</p>
 
         {!filteredTasks.length ? <p className="empty-state">{q ? `No activities match "${searchQuery.trim()}".` : ({
           finished: 'No activities have finished yet.',
-          unfinished: 'No in-progress activities reported yet.',
-          overdue: 'No overdue activities as of this report date.',
-          not_reported: 'All activities have a progress report.',
+          unfinished: 'No activities are in progress yet.',
+          overdue: 'Nothing is overdue on this date.',
+          not_reported: 'Every activity has an update.',
           all: 'No activities in this project yet.'
         })[statusFilter]}</p> : <>
           <div className="mobile-report-list" aria-label="Project activities">
@@ -436,12 +465,12 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
                   <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>
                 </div>
                 <dl className="mobile-report-facts">
-                  <div><dt>Progress</dt><dd>{row.progressPercent == null ? 'Not reported' : `${row.progressPercent}%`}</dd></div>
-                  <div><dt>Planned finish</dt><dd>{readableDay(row.baselineFinish) || 'New'}</dd></div>
-                  <div><dt>Actual finish</dt><dd>{readableDay(row.actualFinish) || 'Not reported'}</dd></div>
-                  <div><dt>Timing</dt><dd>{formatVarianceLabel(row.finishVarianceDays)}</dd></div>
-                  <div><dt>Planned hours</dt><dd>{row.plannedHours} h</dd></div>
-                  <div><dt>Approved hours</dt><dd>{row.recordedHours == null ? 'Not reported' : `${row.recordedHours} h`}</dd></div>
+                  <div><dt>Progress</dt><dd>{row.progressPercent == null ? 'No update yet' : `${row.progressPercent}%`}</dd></div>
+                  <div><dt>Planned finish</dt><dd>{readableDay(row.baselineFinish) || 'Not in plan'}</dd></div>
+                  <div><dt>Actual finish</dt><dd>{readableDay(row.actualFinish) || 'Not finished'}</dd></div>
+                  <div><dt>Timing</dt><dd>{row.overdue && row.finishVarianceDays == null ? `${plural(daysPast(row.baselineFinish, report.reportDate) ?? 0, 'day', 'days')} late so far` : formatVarianceLabel(row.finishVarianceDays)}</dd></div>
+                  <div><dt>Hours booked</dt><dd>{row.plannedHours} h</dd></div>
+                  <div><dt>Hours worked (approved)</dt><dd>{row.recordedHours == null ? 'None approved yet' : `${row.recordedHours} h`}</dd></div>
                 </dl>
                 <button type="button" className="mobile-report-open" onClick={event => openTask(row.taskId, 'reports', event.currentTarget)}>
                   View activity<Icon name="arrowRight" />
@@ -450,7 +479,7 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
             })}
           </div>
           <div className="report-table-wrap desktop-report-table-wrap"><table className="project-report-table">
-            <thead><tr><th scope="col" className="sticky-col">Activity</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Planned finish</th><th scope="col">Actual finish</th><th scope="col">Timing</th><th scope="col">Planned hours</th><th scope="col">Approved hours</th><th scope="col">Breakdown</th></tr></thead>
+            <thead><tr><th scope="col" className="sticky-col">Activity</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Planned finish</th><th scope="col">Actual finish</th><th scope="col">Timing</th><th scope="col">Hours booked</th><th scope="col">Hours worked (approved)</th><th scope="col">Details</th></tr></thead>
             <tbody>{pager.visible.map(row => {
               const badge = statusPresentation(row)
               const evidenceId = `report-evidence-${String(row.taskId).replace(/[^a-zA-Z0-9_-]/g, '-')}`
@@ -464,43 +493,43 @@ export function ProjectReports({ session, projectId, projectRole, projectTasks =
                 </th>
                 <td className="nowrap"><StatusBadge tone={badge.tone}>{badge.text}</StatusBadge></td>
                 <td className="nowrap">
-                  {row.progressPercent == null ? <span className="explanation">Not reported</span> : <div className="progress-cell">
+                  {row.progressPercent == null ? <span className="explanation">No update yet</span> : <div className="progress-cell">
                     <span>{row.progressPercent}%</span>
                     <div className="progress-track" aria-hidden="true"><span style={{ width: `${row.progressPercent}%` }} /></div>
                   </div>}
                 </td>
-                <td className="nowrap">{readableDay(row.baselineFinish) || 'Added after approval'}</td>
+                <td className="nowrap">{readableDay(row.baselineFinish) || 'Not in plan'}</td>
                 <td className="nowrap">{readableDay(row.actualFinish) || <span className="explanation">Not finished</span>}</td>
                 <td className="nowrap">
                   {timingTone
                     ? <StatusBadge tone={timingTone}>{formatVarianceLabel(row.finishVarianceDays)}</StatusBadge>
-                    : <span className="explanation">Pending finish</span>}
+                    : row.overdue ? <StatusBadge tone="danger">{plural(daysPast(row.baselineFinish, report.reportDate) ?? 0, 'day', 'days')} late so far</StatusBadge> : <span className="explanation">Not finished</span>}
                 </td>
                 <td className="nowrap">{row.plannedHours} h</td>
-                <td className="nowrap">{row.recordedHours == null ? <span className="explanation">Not reported</span> : `${row.recordedHours} h`}</td>
+                <td className="nowrap">{row.recordedHours == null ? <span className="explanation">None approved yet</span> : `${row.recordedHours} h`}</td>
                 <td><TableDetailToggle open={evidenceOpen} controls={evidenceId} onClick={() => setExpandedEvidenceId(evidenceOpen ? '' : row.taskId)}>Details</TableDetailToggle></td>
               </tr>
               {evidenceOpen && <tr className="table-detail-row"><td colSpan="9">
                 <div className="table-detail-panel" id={evidenceId}>
                   <div className="table-detail-heading">
-                    <strong>How {row.taskId} · {row.title} is calculated</strong>
+                    <strong>Where the numbers for {row.title} come from</strong>
                   </div>
                   <p className="explanation" style={{ marginTop: 0, marginBottom: '.85rem' }}>{summarizeRowExplanation(row)}</p>
                   <div className="source-records-grid">
                     <div>
-                      <h4>Planned schedule (Version {report.baseline.versionNo})</h4>
+                      <h4>Plan (version {report.baseline.versionNo})</h4>
                       {row.sources.baselineTask
                         ? <p>{readableDay(row.sources.baselineTask.startDate)} to {readableDay(row.sources.baselineTask.finishDate)}{row.sources.baselineTask.isMilestone ? ' (milestone)' : ''}</p>
-                        : <p className="explanation">Added after Version {report.baseline.versionNo} was approved</p>}
+                        : <p className="explanation">Added after version {report.baseline.versionNo} was approved</p>}
                     </div>
                     <div>
-                      <h4>Booked worker shifts ({row.plannedHours} h)</h4>
+                      <h4>Workers booked ({row.plannedHours} h)</h4>
                       {row.sources.allocations.length
                         ? <ul>{row.sources.allocations.map(source => <li key={`a${source.id}`}>{formatShiftLine(source, row.sources.updates)}</li>)}</ul>
-                        : <p className="explanation">No worker shifts booked in this period</p>}
+                        : <p className="explanation">No workers booked in this period</p>}
                     </div>
                     <div>
-                      <h4>Approved site reports ({row.recordedHours == null ? 'None yet' : `${row.recordedHours} h`})</h4>
+                      <h4>Approved site reports ({row.recordedHours == null ? 'none yet' : `${row.recordedHours} h`})</h4>
                       {row.sources.updates.length
                         ? <ul>{row.sources.updates.map(source => <li key={`u${source.id}`}>{formatUpdateLine(source)}</li>)}</ul>
                         : <p className="explanation">No approved site reports yet</p>}
@@ -538,25 +567,23 @@ export function PendingUpdatesQueue({ projectId, token, syncTick = 0, onOpenTask
   const pager = usePagination(updates, 25)
 
   return <section className="add-activity-panel">
-    <p className="eyebrow">Step 1 · Manager review queue</p>
-    <h3>Awaiting your approval{!loading && !error ? ` (${updates.length})` : ''}</h3>
-    <p className="explanation">Click &quot;Review&quot; on any submitted entry below to approve or reject it. Once empty, you can also open any activity further down to inspect approved records.</p>
+    <h3>Waiting for your approval{!loading && !error ? ` (${updates.length})` : ''}</h3>
+    <p className="explanation">Choose &ldquo;Review&rdquo; on a report to approve or reject it.</p>
     {loading ? <TableSkeleton rows={2} cols={6} label="Loading pending approvals" />
       : error ? <StatusBanner kind="error" message={error} actionLabel="Retry" onAction={() => setRetryTick(n => n + 1)} />
       : updates.length ? <>
         <div className="report-table-wrap"><table className="stack-mobile">
-          <thead><tr><th scope="col">Update</th><th scope="col">Activity</th><th scope="col">Work date</th><th scope="col">Hours</th><th scope="col">Progress</th><th scope="col">Submitted by</th><th scope="col">Action</th></tr></thead>
+          <thead><tr><th scope="col">Activity</th><th scope="col">Work date</th><th scope="col">Hours</th><th scope="col">Progress</th><th scope="col">Sent by</th><th scope="col">Action</th></tr></thead>
           <tbody>{pager.visible.map(row => <tr key={row.id}>
-            <th scope="row" className="nowrap">Update #{row.id}</th>
-            <td data-label="Activity">{row.taskId} · <ExpandableText text={row.title} limit={56} /></td>
+            <th scope="row"><ExpandableText text={row.title} limit={56} /> <span className="explanation">{row.taskId}</span></th>
             <td data-label="Work date" className="nowrap">{readableDay(row.workDate) || day(row.workDate)}</td>
-            <td data-label="Hours" className="nowrap">{row.recordedHours == null ? 'Not reported' : `${row.recordedHours} h`}</td>
-            <td data-label="Progress" className="nowrap">{row.progressPercent == null ? 'Not reported' : `${row.progressPercent}%`}</td>
-            <td data-label="Submitted by">{row.author}</td>
+            <td data-label="Hours" className="nowrap">{row.recordedHours == null ? 'No update yet' : `${row.recordedHours} h`}</td>
+            <td data-label="Progress" className="nowrap">{row.progressPercent == null ? 'No update yet' : `${row.progressPercent}%`}</td>
+            <td data-label="Sent by">{row.author}</td>
             <td data-label="Action"><button type="button" onClick={() => onOpenTask(row.taskId)}><Icon name="arrowRight" />Review</button></td>
           </tr>)}</tbody>
         </table></div>
-        <PaginationBar pager={pager} label="pending updates" />
-      </> : <p className="empty-state">All caught up: no site updates are waiting for approval.</p>}
+        <PaginationBar pager={pager} label="reports" />
+      </> : <p className="empty-state">All caught up. No site reports are waiting for approval.</p>}
   </section>
 }

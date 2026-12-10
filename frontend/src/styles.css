@@ -365,3 +365,11 @@ details[open] > *:not(summary) { animation: cws-fade-up 170ms cubic-bezier(.22, 
   .plan-comparison td::before,
   table.stack-mobile td::before { content: attr(data-label); font-weight: 700; color: #435c69; }
 }
+.sent-back-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .5rem; }
+.sent-back-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.confirm-box { margin: .75rem 0 0; }
+.confirm-box p { margin: 0 0 .5rem; }
+.confirm-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.status-summary { border-left: 4px solid #2f7a4d; background: #f2f8f4; padding: .85rem 1rem; margin: 1rem 0; display: grid; gap: .35rem; }
+.status-summary.is-at-risk { border-left-color: #b3402f; background: #fdf3f1; }
+.status-summary .progress-track { max-width: 24rem; }

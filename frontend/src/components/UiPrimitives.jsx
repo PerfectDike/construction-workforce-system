@@ -166,12 +166,14 @@ export class AppErrorBoundary extends Component {
   static getDerivedStateFromError(error) {
     return { error }
   }
+  componentDidCatch(error, info) {
+    console.error('Page crashed:', error, info?.componentStack)
+  }
   render() {
     if (this.state.error) {
       return <div className="error-boundary-card" role="alert">
-        <p className="eyebrow">Application error</p>
         <h2>Something went wrong</h2>
-        <p>{this.state.error.message || 'An unexpected rendering error occurred.'}</p>
+        <p>This page hit a problem. Reload to continue. Anything you already saved is safe.</p>
         <button type="button" onClick={() => window.location.reload()}><Icon name="refresh" />Reload workspace</button>
       </div>
     }
@@ -179,17 +181,23 @@ export class AppErrorBoundary extends Component {
   }
 }
 
-export function ActionForm({ children, button, pendingLabel, icon, busy, submitDisabled, resetOnSuccess = false, onSave, validate, onConflict, onErrorAction, onChange }) {
+export function ActionForm({ children, button, pendingLabel, icon, busy, submitDisabled, resetOnSuccess = false, onSave, validate, onConflict, onErrorAction, onChange, confirm, confirmLabel }) {
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const errorRef = useRef(null)
+  const confirmRef = useRef(null)
   const errorAction = error && onErrorAction?.(error)
 
   useEffect(() => {
     if (error) errorRef.current?.focus()
   }, [error])
+
+  useEffect(() => {
+    if (confirming) confirmRef.current?.focus()
+  }, [confirming])
 
   async function submit(event) {
     event.preventDefault()
@@ -208,6 +216,11 @@ export function ActionForm({ children, button, pendingLabel, icon, busy, submitD
       })
       return
     }
+    if (confirm && !confirming) {
+      setConfirming(true)
+      return
+    }
+    setConfirming(false)
     setPending(true)
     try {
       const result = await onSave(values)
@@ -223,19 +236,26 @@ export function ActionForm({ children, button, pendingLabel, icon, busy, submitD
   return <form onSubmit={submit} onChange={event => {
     if (error) setError('')
     if (message) setMessage('')
+    if (confirming) setConfirming(false)
     if (Object.keys(fieldErrors).length) setFieldErrors({})
     onChange?.(event)
   }}>
     {error && <div ref={errorRef} tabIndex={-1}><StatusBanner kind="error" message={friendlyError(error)}
-      actionLabel={errorAction?.label || (onConflict && /allocation/i.test(error.message) ? 'Open workforce' : undefined)}
-      onAction={errorAction?.action || (onConflict && /allocation/i.test(error.message) ? onConflict : undefined)}
+      actionLabel={errorAction?.label || (onConflict && error.code === 'BOOKING_CONFLICT' ? 'Open workforce' : undefined)}
+      onAction={errorAction?.action || (onConflict && error.code === 'BOOKING_CONFLICT' ? onConflict : undefined)}
       onDismiss={() => setError('')} /></div>}
     <fieldset disabled={pending || busy}>
       {typeof children === 'function' ? children(fieldErrors) : children}
-      <button type="submit" disabled={submitDisabled || pending || busy} aria-busy={pending}>
+      {confirming ? <div ref={confirmRef} tabIndex={-1} className="next-step confirm-box" role="group" aria-label="Please confirm">
+        <div>{confirm}</div>
+        <div className="confirm-actions">
+          <button type="submit">{confirmLabel || `Yes, ${button.charAt(0).toLowerCase()}${button.slice(1)}`}</button>
+          <button type="button" onClick={() => setConfirming(false)}>Go back</button>
+        </div>
+      </div> : <button type="submit" disabled={submitDisabled || pending || busy} aria-busy={pending}>
         {pending ? <Spinner /> : icon && <Icon name={icon} />}
         {pending ? (pendingLabel || `${button}...`) : button}
-      </button>
+      </button>}
     </fieldset>
     {message && <StatusBanner kind="success" message={message} onDismiss={() => setMessage('')} />}
   </form>

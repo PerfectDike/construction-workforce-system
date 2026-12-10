@@ -12,7 +12,7 @@ const reference = value => /^\d+$/.test(value) ? { id: Number(value) } : { share
 
 async function admin(actor) {
   const user = await prisma.user.findUnique({ where: { id: Number(actor.sub) }, include: { role: true } })
-  if (!user || user.accountStatus !== 'ACTIVE' || user.role.name !== 'ADMIN') fail('Only an administrator can manage project and worker records', 403)
+  if (!user || user.accountStatus !== 'ACTIVE' || user.role.name !== 'ADMIN') fail('Only an administrator can do this.', 403)
   return user
 }
 
@@ -27,12 +27,12 @@ async function nextSharedId(tx, model, prefix) {
 }
 
 function skillIds(value) {
-  if (!Array.isArray(value) || value.some(id => !Number.isInteger(id) || id < 1) || new Set(value).size !== value.length) fail('Choose valid skills')
+  if (!Array.isArray(value) || value.some(id => !Number.isInteger(id) || id < 1) || new Set(value).size !== value.length) fail('Choose trades from the list.')
   return value
 }
 
 async function checkSkills(tx, ids) {
-  if (await tx.skill.count({ where: { id: { in: ids } } }) !== ids.length) fail('A selected skill does not exist')
+  if (await tx.skill.count({ where: { id: { in: ids } } }) !== ids.length) fail('One of the chosen trades no longer exists. Reload the page and choose again.')
 }
 
 router.get('/setup/accounts', async (req, res, next) => {
@@ -61,13 +61,13 @@ router.post('/setup/accounts', async (req, res, next) => {
       fail(`Enter a ${emailHelp} and choose a role`)
     }
     const existing = await prisma.user.findUnique({ where: { loginLabel } })
-    if (existing) fail('Account already exists', 409)
+    if (existing) fail('Someone with this email already exists.', 409)
     const role = await prisma.role.findUniqueOrThrow({ where: { name: roleName } })
     const temporaryPassword = `${randomBytes(12).toString('base64url')}A1!`
     const passwordHash = await bcrypt.hash(temporaryPassword, 10)
     const projectRef = typeof req.body.projectId === 'string' && req.body.projectId.trim() ? req.body.projectId.trim() : null
     const project = projectRef ? await prisma.project.findUnique({ where: reference(projectRef) }) : null
-    if (projectRef && !project) fail('Project not found', 404)
+    if (projectRef && !project) fail('That project could not be found.', 404)
     const created = await prisma.$transaction(async tx => {
       const user = await tx.user.create({ data: { loginLabel, passwordHash, roleId: role.id } })
       if (project) {
@@ -88,8 +88,8 @@ router.post('/setup/accounts/:userId/reset-password', async (req, res, next) => 
     const actor = await admin(req.actor)
     const userId = Number(req.params.userId)
     const target = Number.isInteger(userId) ? await prisma.user.findUnique({ where: { id: userId }, include: { role: true } }) : null
-    if (!target) fail('Account not found', 404)
-    if (target.accountStatus !== 'ACTIVE' || target.role.name === 'ADMIN') fail('Choose an active project account')
+    if (!target) fail('That person could not be found.', 404)
+    if (target.accountStatus !== 'ACTIVE' || target.role.name === 'ADMIN') fail('Choose a person who can sign in and is not an administrator.')
     const temporaryPassword = `${randomBytes(12).toString('base64url')}A1!`
     const passwordHash = await bcrypt.hash(temporaryPassword, 10)
     await prisma.$transaction(async tx => {
@@ -107,7 +107,7 @@ router.post('/setup/projects', async (req, res, next) => {
     const actor = await admin(req.actor)
     const name = typeof req.body.name === 'string' ? req.body.name.trim() : ''
     const description = typeof req.body.description === 'string' ? req.body.description.trim() : ''
-    if (!name || name.length > 160 || description.length > 1000) fail('Enter a project name (up to 160 characters) and a shorter description')
+    if (!name || name.length > 160 || description.length > 1000) fail('Enter a project name (up to 160 characters). The description can be up to 1000.')
     const project = await prisma.$transaction(async tx => {
       const sharedId = await nextSharedId(tx, 'project', 'P')
       const created = await tx.project.create({ data: { sharedId, name, description: description || null } })
@@ -122,7 +122,7 @@ router.post('/setup/projects', async (req, res, next) => {
 router.get('/projects/:projectId/memberships', async (req, res, next) => {
   try {
     const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
-    if (!project) fail('Project not found', 404)
+    if (!project) fail('That project could not be found.', 404)
     await requireProject(req.actor, project.id, ['ADMIN', 'PROJECT_MANAGER'])
     const memberships = await prisma.projectMembership.findMany({ where: { projectId: project.id }, include: { user: { select: { id: true, loginLabel: true, sharedId: true } } }, orderBy: { userId: 'asc' } })
     res.json({ memberships: memberships.map(row => ({ ...row.user, roleName: row.roleName })) })
@@ -132,7 +132,7 @@ router.get('/projects/:projectId/memberships', async (req, res, next) => {
 router.get('/projects/:projectId/pending-updates', async (req, res, next) => {
   try {
     const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
-    if (!project) fail('Project not found', 404)
+    if (!project) fail('That project could not be found.', 404)
     await requireProject(req.actor, project.id, ['PROJECT_MANAGER'])
     const updates = await prisma.siteUpdate.findMany({ where: { task: { projectId: project.id }, status: 'SUBMITTED' },
       select: { id: true, workDate: true, recordedHours: true, progressPercent: true, task: { select: { sharedId: true, title: true } }, author: { select: { loginLabel: true } } }, orderBy: { id: 'asc' } })
@@ -148,10 +148,10 @@ router.put('/projects/:projectId/memberships/:userId', async (req, res, next) =>
     const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
     const userId = Number(req.params.userId)
     const user = Number.isInteger(userId) ? await prisma.user.findUnique({ where: { id: userId }, include: { role: true } }) : null
-    if (!project || !user) fail('Project or account not found', 404)
-    if (user.accountStatus !== 'ACTIVE' || user.role.name === 'ADMIN') fail('Choose an active project account')
+    if (!project || !user) fail('That project or person could not be found.', 404)
+    if (user.accountStatus !== 'ACTIVE' || user.role.name === 'ADMIN') fail('Choose a person who can sign in and is not an administrator.')
     const roleName = req.body.roleName
-    if (!['PROJECT_MANAGER', 'SITE_OFFICER', 'VIEWER'].includes(roleName)) fail('Choose a project role')
+    if (!['PROJECT_MANAGER', 'SITE_OFFICER', 'VIEWER'].includes(roleName)) fail('Choose what this person can do on the project.')
     const saved = await prisma.$transaction(async tx => {
       const previous = await tx.projectMembership.findUnique({ where: { userId_projectId: { userId, projectId: project.id } } })
       const membership = await tx.projectMembership.upsert({ where: { userId_projectId: { userId, projectId: project.id } }, create: { userId, projectId: project.id, roleName }, update: { roleName } })
@@ -159,6 +159,38 @@ router.put('/projects/:projectId/memberships/:userId', async (req, res, next) =>
       return membership
     })
     res.json({ userId, projectId: project.sharedId, roleName: saved.roleName })
+  } catch (e) { next(e) }
+})
+
+router.delete('/projects/:projectId/memberships/:userId', async (req, res, next) => {
+  try {
+    const actor = await admin(req.actor)
+    const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
+    const userId = Number(req.params.userId)
+    if (!project || !Number.isInteger(userId)) fail('That project or person could not be found.', 404)
+    await prisma.$transaction(async tx => {
+      const previous = await tx.projectMembership.findUnique({ where: { userId_projectId: { userId, projectId: project.id } } })
+      if (!previous) fail('That person does not have access to this project.', 404)
+      await tx.projectMembership.delete({ where: { userId_projectId: { userId, projectId: project.id } } })
+      await tx.provenanceEvent.create({ data: { entityType: 'ProjectMembership', entityId: userId, action: 'REMOVED', actorId: actor.id, reason: project.sharedId, fromState: previous.roleName } })
+    })
+    res.json({ userId, projectId: project.sharedId })
+  } catch (e) { next(e) }
+})
+
+router.patch('/setup/projects/:projectId', async (req, res, next) => {
+  try {
+    const actor = await admin(req.actor)
+    const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
+    if (!project) fail('That project could not be found.', 404)
+    const status = req.body.status
+    if (!['ACTIVE', 'ARCHIVED'].includes(status)) fail('Choose whether the project is active or archived.')
+    const saved = await prisma.$transaction(async tx => {
+      const updated = await tx.project.update({ where: { id: project.id }, data: { status } })
+      await tx.provenanceEvent.create({ data: { entityType: 'Project', entityId: project.id, action: status === 'ARCHIVED' ? 'ARCHIVED' : 'RESTORED', actorId: actor.id, fromState: project.status, toState: status } })
+      return updated
+    })
+    res.json({ sharedId: saved.sharedId, status: saved.status })
   } catch (e) { next(e) }
 })
 
@@ -172,7 +204,7 @@ router.get('/setup/skills', async (req, res, next) => {
 router.get('/projects/:projectId/skills', async (req, res, next) => {
   try {
     const project = await prisma.project.findUnique({ where: reference(req.params.projectId) })
-    if (!project) fail('Project not found', 404)
+    if (!project) fail('That project could not be found.', 404)
     await requireProject(req.actor, project.id)
     res.json({ skills: await prisma.skill.findMany({ orderBy: { name: 'asc' } }) })
   } catch (e) { next(e) }
@@ -182,7 +214,7 @@ router.post('/setup/skills', async (req, res, next) => {
   try {
     await admin(req.actor)
     const name = typeof req.body.name === 'string' ? req.body.name.trim() : ''
-    if (!name || name.length > 80) fail('Enter a skill name (up to 80 characters)')
+    if (!name || name.length > 80) fail('Enter a trade name (up to 80 characters).')
     const skill = await prisma.skill.upsert({ where: { name }, create: { name }, update: {} })
     res.status(201).json(skill)
   } catch (e) { next(e) }
@@ -202,7 +234,7 @@ router.post('/setup/workers', async (req, res, next) => {
     const label = typeof req.body.label === 'string' ? req.body.label.trim() : ''
     const dailyCapacityHours = Number(req.body.dailyCapacityHours)
     const ids = skillIds(req.body.skillIds)
-    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.abs(dailyCapacityHours * 100 - Math.round(dailyCapacityHours * 100)) > 0.000001) fail('Enter a worker name and a daily capacity from 0.01 to 24 hours')
+    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.abs(dailyCapacityHours * 100 - Math.round(dailyCapacityHours * 100)) > 0.000001) fail('Enter the worker\'s name and the hours they can work each day (between 0.01 and 24).')
     const worker = await prisma.$transaction(async tx => {
       const sharedId = await nextSharedId(tx, 'worker', 'W')
       await checkSkills(tx, ids)
@@ -218,13 +250,13 @@ router.patch('/setup/workers/:workerId', async (req, res, next) => {
   try {
     await admin(req.actor)
     const worker = await prisma.worker.findUnique({ where: reference(req.params.workerId), include: { skills: true } })
-    if (!worker) fail('Worker not found', 404)
+    if (!worker) fail('That worker could not be found.', 404)
     const label = req.body.label === undefined ? worker.label : String(req.body.label).trim()
     const dailyCapacityHours = req.body.dailyCapacityHours === undefined ? Number(worker.dailyCapacityHours) : Number(req.body.dailyCapacityHours)
     const ids = req.body.skillIds === undefined ? worker.skills.map(row => row.skillId) : skillIds(req.body.skillIds)
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
-    if (!reason) fail('Give a reason for the worker change')
-    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.abs(dailyCapacityHours * 100 - Math.round(dailyCapacityHours * 100)) > 0.000001) fail('Enter a worker name and a valid daily capacity')
+    if (!reason) fail('Say why you are changing this worker.')
+    if (!label || label.length > 120 || !Number.isFinite(dailyCapacityHours) || dailyCapacityHours <= 0 || dailyCapacityHours > 24 || Math.abs(dailyCapacityHours * 100 - Math.round(dailyCapacityHours * 100)) > 0.000001) fail('Enter the worker\'s name and the hours they can work each day (between 0.01 and 24).')
     const result = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "Worker" WHERE id = ${worker.id} FOR UPDATE`
       await checkSkills(tx, ids)

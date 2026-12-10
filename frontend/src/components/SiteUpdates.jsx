@@ -21,14 +21,18 @@ function statusTone(status) {
   return 'muted'
 }
 
-function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
+function reportSubject(update, workerByAllocation) {
+  if (update.allocationId == null) return 'Activity progress'
+  return workerByAllocation.get(update.allocationId) || 'Worker hours'
+}
+
+function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage, workerByAllocation }) {
   const [openDecisionId, setOpenDecisionId] = useState(null)
   if (!rows.length) return <p className="empty-state">{emptyMessage}</p>
   return <div className="report-table-wrap"><table className="stack-mobile">
     <thead>
       <tr>
-        <th scope="col">Update</th>
-        <th scope="col">Work date</th>
+        <th scope="col">Report</th>
         <th scope="col">Hours</th>
         <th scope="col">Progress</th>
         <th scope="col">Status</th>
@@ -43,10 +47,9 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
       const canWithdraw = update.status === 'APPROVED' && update.isCurrent
       return <Fragment key={update.id}><tr>
         <th scope="row" className="nowrap">
-          Update #{update.id}
-          <div className="explanation">{update.allocationId ? `Allocation #${update.allocationId}` : 'Progress only'}</div>
+          {readableDay(update.workDate)}
+          <div className="explanation">{reportSubject(update, workerByAllocation)}</div>
         </th>
-        <td data-label="Work date" className="nowrap">{day(update.workDate)}</td>
         <td data-label="Hours" className="nowrap">{update.recordedHours == null ? 'Not reported' : `${update.recordedHours} h`}</td>
         <td data-label="Progress" className="nowrap">{update.progressPercent == null ? 'Not reported' : `${update.progressPercent}%`}</td>
         <td data-label="Status">
@@ -56,10 +59,10 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
         </td>
         <td data-label="Details">
           <ExpandableText text={[
-            update.actualFinishDate ? `Actual finish: ${day(update.actualFinishDate)}` : '',
-            update.supersedesId ? `Corrects update #${update.supersedesId}` : '',
+            update.actualFinishDate ? `Finished on ${readableDay(update.actualFinishDate)}` : '',
+            update.supersedesId ? 'Correction of an earlier report' : '',
             update.note ? `Note: ${update.note}` : '',
-            update.decisionReason ? `Decision reason: ${update.decisionReason}` : ''
+            update.decisionReason ? `Manager's reason: ${update.decisionReason}` : ''
           ].filter(Boolean).join(' · ')} fallback="None" />
         </td>
         {permissions.approveHours && <td data-label="Manager decision">
@@ -69,12 +72,12 @@ function SiteUpdateRows({ rows, busy, mutate, permissions, emptyMessage }) {
               return 'Site update approved.'
             }} />}
             {(canReject || canWithdraw) && <TableDetailToggle open={decisionOpen} controls={decisionId} onClick={() => setOpenDecisionId(decisionOpen ? null : update.id)}>{canReject ? 'Reject' : 'Withdraw'}</TableDetailToggle>}
-            {!update.canApprove && update.status === 'SUBMITTED' && <span className="explanation">Cannot approve own entry</span>}
+            {!update.canApprove && update.status === 'SUBMITTED' && <span className="explanation">You sent this report, so another manager must approve it</span>}
           </div>
         </td>}
       </tr>
-      {permissions.approveHours && decisionOpen && (canReject || canWithdraw) && <tr className="table-detail-row"><td colSpan="7"><div className="table-detail-panel" id={decisionId}>
-        <div className="table-detail-heading"><strong>{canReject ? `Reject update #${update.id}` : `Withdraw update #${update.id}`}</strong><span className="explanation">This reason is retained in the audit history</span></div>
+      {permissions.approveHours && decisionOpen && (canReject || canWithdraw) && <tr className="table-detail-row"><td colSpan="6"><div className="table-detail-panel" id={decisionId}>
+        <div className="table-detail-heading"><strong>{canReject ? 'Reject' : 'Withdraw'} the report for {readableDay(update.workDate)} ({reportSubject(update, workerByAllocation)})</strong><span className="explanation">The site officer will see your reason</span></div>
         <ActionForm button={canReject ? 'Confirm reject' : 'Confirm withdraw'} pendingLabel={canReject ? 'Rejecting...' : 'Withdrawing...'} icon="x" busy={busy} onSave={async values => {
           await mutate(`/site-updates/${update.id}/${canReject ? 'reject' : 'withdraw'}`, 'POST', { reason: values.get('reason').trim() })
           setOpenDecisionId(null)
@@ -104,45 +107,73 @@ export function SiteUpdates({ workflow, busy, mutate }) {
   const submitted = updates.filter(row => row.status === 'SUBMITTED')
   const currentApproved = updates.filter(row => row.status === 'APPROVED' && row.isCurrent)
   const historical = updates.filter(row => row.status !== 'SUBMITTED' && !(row.status === 'APPROVED' && row.isCurrent))
+  const workerByAllocation = new Map(allocations.map(row => [row.id, row.worker?.label]))
+  const sameWork = (a, b) => a.allocationId != null
+    ? a.allocationId === b.allocationId
+    : b.allocationId == null && day(a.workDate) === day(b.workDate)
+  const sentBack = updates.filter(row => row.status === 'REJECTED' && !updates.some(other =>
+    other.id > row.id && sameWork(row, other) && (other.status === 'SUBMITTED' || (other.status === 'APPROVED' && other.isCurrent))))
+
+  const resend = update => {
+    if (update.allocationId != null && allocations.some(row => row.id === update.allocationId)) {
+      setReportMode('hours')
+      setAllocationId(String(update.allocationId))
+    } else {
+      setReportMode('progress')
+      setProgressDate(day(update.workDate))
+      setProgressPercent(update.progressPercent == null ? '' : String(update.progressPercent))
+      setProgressFinishDate(day(update.actualFinishDate))
+    }
+    document.getElementById('site-report-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const sentBackList = permissions.submitHours && !permissions.approveHours && sentBack.length > 0 && <div className="next-step" role="status">
+    <strong>Sent back to you ({sentBack.length})</strong>
+    <p>The project manager rejected {sentBack.length === 1 ? 'this report' : 'these reports'}. Read the reason, fix it, and send it again.</p>
+    <ul className="sent-back-list">
+      {sentBack.map(row => <li key={row.id}>
+        <span><strong>{readableDay(row.workDate)} · {reportSubject(row, workerByAllocation)}</strong>
+          {' '}— {row.decisionReason ? `“${row.decisionReason}”` : 'No reason given'}</span>
+        {progressCanBeSubmitted && <button type="button" onClick={() => resend(row)}><Icon name="refresh" />Fix and resend</button>}
+      </li>)}
+    </ul>
+  </div>
 
   const updateLists = <div className="sub-section-block">
     <div className="guided-step-box">
-      <span className="step-kicker">Awaiting manager approval ({submitted.length})</span>
-      <SiteUpdateRows rows={submitted} busy={busy} mutate={mutate} permissions={permissions}
-        emptyMessage="No site updates are waiting for approval on this activity." />
+      <span className="step-kicker">Waiting for manager approval ({submitted.length})</span>
+      <SiteUpdateRows rows={submitted} busy={busy} mutate={mutate} permissions={permissions} workerByAllocation={workerByAllocation}
+        emptyMessage="Nothing is waiting for approval on this activity." />
     </div>
     <div className="guided-step-box">
-      <span className="step-kicker">Approved entries included in Reports ({currentApproved.length})</span>
-      <SiteUpdateRows rows={currentApproved} busy={busy} mutate={mutate} permissions={permissions}
-        emptyMessage="No approved site updates recorded for this activity yet." />
+      <span className="step-kicker">Approved, counted in Reports ({currentApproved.length})</span>
+      <SiteUpdateRows rows={currentApproved} busy={busy} mutate={mutate} permissions={permissions} workerByAllocation={workerByAllocation}
+        emptyMessage="No approved reports for this activity yet." />
     </div>
     {historical.length > 0 && <details className="action-panel">
-      <summary>Past superseded, rejected &amp; withdrawn entries ({historical.length})</summary>
-      <SiteUpdateRows rows={historical} busy={busy} mutate={mutate} permissions={{ ...permissions, approveHours: false }}
-        emptyMessage="No historical updates." />
+      <summary>Older reports: replaced, rejected or withdrawn ({historical.length})</summary>
+      <SiteUpdateRows rows={historical} busy={busy} mutate={mutate} permissions={{ ...permissions, approveHours: false }} workerByAllocation={workerByAllocation}
+        emptyMessage="No older reports." />
     </details>}
   </div>
 
   const submissionSection = <>
     {!progressCanBeSubmitted && <div className="next-step">
-      <strong>Waiting for an approved project schedule</strong>
-      <p>A project manager must approve the project schedule containing this activity before field progress can be submitted.</p>
+      <strong>You can't report on this activity yet</strong>
+      <p>It isn't on the approved schedule. Ask your project manager to approve it, then come back.</p>
     </div>}
 
-    {progressCanBeSubmitted && <div className="setup-tool-card">
-      <p className="eyebrow">Submit field evidence</p>
-      <p className="explanation">Choose whether you are reporting overall activity progress (%) or recording shift hours for an assigned worker.</p>
-      <div className="site-report-choice" role="group" aria-label="Choose what to report">
+    {progressCanBeSubmitted && <div className="setup-tool-card" id="site-report-form">
+      <div className="site-report-choice" role="group" aria-label="What are you reporting?">
         <button type="button" aria-pressed={reportMode === 'progress'} onClick={() => setReportMode('progress')}>
-          1. Report activity progress
+          Progress on the activity
         </button>
         <button type="button" aria-pressed={reportMode === 'hours'} onClick={() => setReportMode('hours')}>
-          2. Record worker hours{allocations.length ? ` (${allocations.length})` : ''}
+          Hours a worker did{allocations.length ? ` (${allocations.length} booked)` : ''}
         </button>
       </div>
 
       {reportMode === 'progress' && <div>
-        <h4>Report activity progress</h4>
         <ActionForm button="Submit progress" pendingLabel="Submitting..." icon="send" resetOnSuccess busy={busy}
           submitDisabled={!progressDate || (progressPercent === '' && !progressFinishDate)} onSave={async values => {
             const pct = values.get('progressPercent')
@@ -157,10 +188,10 @@ export function SiteUpdates({ workflow, busy, mutate }) {
             setProgressDate('')
             setProgressPercent('')
             setProgressFinishDate('')
-            return 'Progress submitted for manager approval.'
+            return 'Sent. Your project manager will review it.'
           }}>
           <div className="guided-step-box">
-            <span className="step-kicker">Step 1 · Select the work date</span>
+            <span className="step-kicker">1 · Which day?</span>
             {approvedDays.length > 0 && <div className="approved-date-strip" role="group" aria-label="Choose a scheduled date">
               <div className="worker-pills">
                 {approvedDays.map(d => <button key={d} type="button" className={`date-pill${progressDate === d ? ' is-selected' : ''}`}
@@ -179,42 +210,41 @@ export function SiteUpdates({ workflow, busy, mutate }) {
                 if (progressPercent === '100' && !progressFinishDate && val) setProgressFinishDate(val)
               }} required /></label>
             {updates.some(row => row.allocationId == null && row.status === 'APPROVED' && row.isCurrent && day(row.workDate) === progressDate) &&
-              <label>Approved entry to correct<select name="correction" required>
-                <option value="">Choose an approved update</option>
+              <label>This day already has an approved report. Which one are you correcting?<select name="correction" required>
+                <option value="">Choose the report</option>
                 {updates.filter(row => row.allocationId == null && row.status === 'APPROVED' && row.isCurrent && day(row.workDate) === progressDate)
-                  .map(row => <option key={row.id} value={row.id}>Update #{row.id} · {row.progressPercent}%</option>)}
+                  .map(row => <option key={row.id} value={row.id}>{readableDay(row.workDate)} · {row.progressPercent == null ? 'finish date only' : `${row.progressPercent}%`}</option>)}
               </select></label>}
           </div>
 
           <div className="guided-step-box">
-            <span className="step-kicker">Step 2 · Enter progress percentage or actual finish date</span>
+            <span className="step-kicker">2 · How far along is it?</span>
             <div className="plan-date-grid">
-              <label>Progress % <span className="field-hint">(0 to 100)</span><input name="progressPercent" type="number" min="0" max="100" step="1" value={progressPercent}
+              <label>Progress %<input name="progressPercent" type="number" min="0" max="100" step="1" value={progressPercent}
                 onChange={event => {
                   const val = event.target.value
                   setProgressPercent(val)
                   if (val === '100' && !progressFinishDate && progressDate) setProgressFinishDate(progressDate)
                 }} /></label>
-              <label>Actual finish date <span className="field-hint">(fill in once completed)</span>
+              <label>Finished on <span className="field-hint">(only if the activity is complete)</span>
                 <input name="actualFinishDate" type="date" value={progressFinishDate}
                   onClick={event => event.currentTarget.showPicker?.()}
                   onChange={event => setProgressFinishDate(event.target.value)} />
               </label>
             </div>
             <label>Site note <span className="field-hint">(optional)</span><textarea name="note" rows="2" placeholder="e.g. Trench excavated and inspected" /></label>
-            {progressPercent === '' && !progressFinishDate && <p className="form-guidance">Enter a progress percentage or an actual finish date to submit.</p>}
+            {progressPercent === '' && !progressFinishDate && <p className="form-guidance">Enter a progress % or the date it finished.</p>}
           </div>
         </ActionForm>
       </div>}
 
       {reportMode === 'hours' && (allocations.length ? <div>
-        <h4>Record worker hours</h4>
         <div className="guided-step-box">
-          <span className="step-kicker">Step 1 · Pick the worker booking</span>
-          <label>Worker assignment<select value={allocationId} onChange={event => setAllocationId(event.target.value)} disabled={busy}>
-            <option value="">Choose an assignment</option>
+          <span className="step-kicker">1 · Which worker and day?</span>
+          <label>Worker booking<select value={allocationId} onChange={event => setAllocationId(event.target.value)} disabled={busy}>
+            <option value="">Choose a worker and day</option>
             {allocations.map(row => <option key={row.id} value={row.id}>
-              Allocation #{row.id} · {row.worker.label} · {day(row.workDate)} ({row.allocatedHours} h planned)
+              {row.worker.label} · {readableDay(row.workDate)} ({row.allocatedHours} h planned)
             </option>)}
           </select></label>
         </div>
@@ -231,25 +261,25 @@ export function SiteUpdates({ workflow, busy, mutate }) {
             supersedesId: correction ? Number(correction) : undefined
           })
           setAllocationId('')
-          return 'Worker hours submitted for manager approval.'
+          return 'Sent. Your project manager will review it.'
         }}>
           <div className="guided-step-box">
-            <span className="step-kicker">Step 2 · Enter actual hours worked by {selected.worker.label} on {readableDay(selected.workDate)}</span>
-            {current.length > 0 && <label>Which approved update are you correcting?<select name="correction" required>
-              <option value="">Choose an approved update</option>
-              {current.map(row => <option key={row.id} value={row.id}>Update #{row.id} · {row.recordedHours} hours</option>)}
+            <span className="step-kicker">2 · Hours {selected.worker.label} worked on {readableDay(selected.workDate)}</span>
+            {current.length > 0 && <label>These hours are already approved. Which report are you correcting?<select name="correction" required>
+              <option value="">Choose the report</option>
+              {current.map(row => <option key={row.id} value={row.id}>{readableDay(row.workDate)} · {row.recordedHours} h approved</option>)}
             </select></label>}
             <div className="plan-date-grid">
-              <label>Recorded hours <span className="field-hint">(planned: {selected.allocatedHours} h)</span><input name="recordedHours" type="number" min="0" step="0.01" defaultValue={selected.allocatedHours} required /></label>
-              <label>Progress % <span className="field-hint">(optional, 0 to 100)</span><input name="progressPercent" type="number" min="0" max="100" step="1" /></label>
+              <label>Hours worked <span className="field-hint">(planned: {selected.allocatedHours} h)</span><input name="recordedHours" type="number" min="0" step="0.01" defaultValue={selected.allocatedHours} required /></label>
+              <label>Progress % <span className="field-hint">(optional)</span><input name="progressPercent" type="number" min="0" max="100" step="1" /></label>
             </div>
-            <label>Actual finish date <span className="field-hint">(optional, set if the whole activity finished)</span><input name="actualFinishDate" type="date" onClick={e => e.currentTarget.showPicker?.()} /></label>
+            <label>Finished on <span className="field-hint">(only if the whole activity is complete)</span><input name="actualFinishDate" type="date" onClick={e => e.currentTarget.showPicker?.()} /></label>
             <label>Site note <span className="field-hint">(optional)</span><textarea name="note" rows="2" /></label>
           </div>
         </ActionForm>}
       </div> : <div className="next-step">
-        <strong>No worker assigned yet</strong>
-        <p>A project manager must assign a worker before shift hours can be recorded. Switch to &quot;1. Report activity progress&quot; above if you want to report percentage completion instead.</p>
+        <strong>No workers are booked on this activity</strong>
+        <p>Your project manager books workers. Until then, you can still report progress using &quot;Progress on the activity&quot; above.</p>
       </div>)}
     </div>}
   </>
@@ -259,12 +289,13 @@ export function SiteUpdates({ workflow, busy, mutate }) {
       <div>
         <h3>Site updates</h3>
         <p className="explanation">{permissions.approveHours
-          ? 'Review submitted field updates below. Only approved entries flow into Project Reports.'
-          : 'Submit daily progress or worker shift hours below. Entries appear in Reports once a Project Manager approves them.'}</p>
+          ? 'Approve or reject the reports below. Only approved reports count in Reports.'
+          : 'Report progress or hours worked. Your project manager approves each report before it counts.'}</p>
       </div>
     </div>
     {permissions.approveHours && updateLists}
     {permissions.submitHours && !permissions.approveHours && <>
+      {sentBackList}
       {submissionSection}
       {updateLists}
     </>}

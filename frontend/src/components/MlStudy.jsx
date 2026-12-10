@@ -62,7 +62,7 @@ export function MlStudy({ projectId, token }) {
       })
       if (!controller.signal.aborted) setResult(value)
     } catch (err) {
-      if (!controller.signal.aborted) setEstimateError(err.message || 'Could not calculate an estimate. Try again.')
+      if (!controller.signal.aborted) setEstimateError(err.message || 'Could not work out an estimate. Try again.')
     } finally {
       if (!controller.signal.aborted) setPending(false)
     }
@@ -74,9 +74,9 @@ export function MlStudy({ projectId, token }) {
       return (
         <div className="ml-result ml-result-empty">
           <div className="ml-result-heading">
-            <h3>Estimated finish duration</h3>
+            <h3>Estimated duration</h3>
           </div>
-          <p className="explanation">Enter planned days and select Get estimate to view the research model output.</p>
+          <p className="explanation">Enter how many days you planned, then select Get estimate.</p>
         </div>
       )
     }
@@ -86,7 +86,7 @@ export function MlStudy({ projectId, token }) {
     return (
       <div className="ml-result" role="status" aria-live="polite">
         <div className="ml-result-heading">
-          <h3>Estimated finish duration</h3>
+          <h3>Estimated duration</h3>
         </div>
         <div className="ml-comparison">
           <div>
@@ -103,6 +103,7 @@ export function MlStudy({ projectId, token }) {
             ? 'About the same as planned.'
             : `About ${whole(Math.abs(difference))} days ${difference > 0 ? 'longer' : 'shorter'} than planned.`}
         </p>
+        <p className="explanation">This is only a rough guide. In testing it was less accurate than simply keeping your original plan, so do not use it to schedule work or book workers.</p>
       </div>
     )
   }
@@ -111,7 +112,7 @@ export function MlStudy({ projectId, token }) {
     <section className="ml-study" aria-labelledby="ml-heading">
       <h2 id="ml-heading">Duration estimator (experimental)</h2>
       <p className="ml-intro">
-        Research demo testing whether historical UK construction schedules can estimate task duration. Kept separate from CWS.
+        A trial tool that compares your planned days with past UK construction projects. It does not use your own projects and changes nothing in your schedule.
       </p>
 
       <div className="ml-layout">
@@ -144,21 +145,21 @@ export function MlStudy({ projectId, token }) {
           {output()}
         </div>
 
-        <aside className="ml-aside" aria-label="Research context and limits">
+        <aside className="ml-aside" aria-label="About this estimate">
           <div className="ml-notice" aria-label="Important notes">
             <h3>Important notes</h3>
             <ul>
-              <li>This is a standalone demo based on past UK construction data, not your CWS project or crew schedule.</li>
-              <li>In testing, this model was less accurate than keeping the original plan, so do not use it for scheduling or staffing decisions.</li>
+              <li>It is based on past UK construction data, not on your project or your workers.</li>
+              <li>In testing it was less accurate than keeping the original plan, so do not use it to schedule work or book workers.</li>
             </ul>
           </div>
 
-          <div className="ml-cws-context" aria-label="What this means for CWS">
-            <h3>What this means for CWS</h3>
+          <div className="ml-cws-context" aria-label="How it relates to your projects">
+            <h3>How it relates to your projects</h3>
             <ul>
-              <li><strong>Kept separate by design:</strong> Unvalidated estimates are blocked from changing CWS baselines, crew bookings, or site reports.</li>
-              <li><strong>Why it is not connected:</strong> The external UK infrastructure model did not beat keeping the original plan and does not reflect SME sites.</li>
-              <li><strong>Future research path:</strong> Later, completed CWS baselines and approved finish dates can be used to test if a SME-specific model adds advisory value.</li>
+              <li><strong>Kept separate:</strong> An estimate never changes your schedule, bookings or site reports.</li>
+              <li><strong>Why:</strong> It was built on large UK infrastructure projects and did not beat the original plan, so it is not a good fit for smaller sites.</li>
+              <li><strong>Later:</strong> Once enough projects here are finished, their approved plans and real finish dates could be used to build an estimate that suits smaller sites.</li>
             </ul>
           </div>
         </aside>

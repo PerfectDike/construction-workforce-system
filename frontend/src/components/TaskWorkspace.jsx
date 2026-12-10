@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { call, day, readableDay } from '../api.js'
 import { Icon, StatusBadge, StatusBanner, TaskSkeleton } from './UiPrimitives.jsx'
 import { Planning } from './Planning.jsx'
@@ -29,12 +29,22 @@ export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, secti
     return () => controller.abort()
   }, [path, token])
 
+  const missedSync = useRef(false)
+
   useEffect(() => {
-    if (!syncTick || busy || !workflow) return
+    if (!syncTick || !workflow) return
+    if (busy) { missedSync.current = true; return }
+    missedSync.current = false
     const controller = new AbortController()
     refresh(controller.signal).catch(() => {})
     return () => controller.abort()
   }, [syncTick])
+
+  useEffect(() => {
+    if (busy || !missedSync.current || !workflow) return
+    missedSync.current = false
+    refresh().catch(() => {})
+  }, [busy])
 
   async function mutate(url, method, data) {
     setBusy(true)
@@ -46,7 +56,7 @@ export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, secti
       try {
         await refresh()
       } catch (err) {
-        setError(`Change saved. Refresh the task to see it. ${err.message}`)
+        setError('Your change was saved, but the page could not load the latest data. Select "Refresh activity" to see it.')
       }
       return result
     } finally {
@@ -62,7 +72,7 @@ export function TaskWorkspace({ taskId, tasks = [], onSelectTask, session, secti
   )
 
   return <>
-    {error && <StatusBanner kind="error" message={error} actionLabel="Refresh task" onAction={() => refresh().catch(err => setError(err.message))} />}
+    {error && <StatusBanner kind="error" message={error} actionLabel="Refresh activity" onAction={() => refresh().catch(err => setError(err.message))} />}
     {!workflow && !error && <TaskSkeleton />}
     {workflow && <>
       {(section !== 'reports' || tasks.length > 1) && <div className="task-navigation">

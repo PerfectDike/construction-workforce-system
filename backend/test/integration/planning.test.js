@@ -66,7 +66,7 @@ test('save and reopen T102, reject an invalid predecessor, and preserve an appro
   const conflict = await request(app).patch('/api/tasks/T102').set('Authorization', auth(manager))
     .send({ startDate: '2026-11-05', predecessorIds: [] })
   expect(conflict.status).toBe(422)
-  expect(conflict.body.error.message).toBe(`The proposed dates exclude allocation ${assignment.body.id} for Alex Morgan on 2026-11-04.`)
+  expect(conflict.body.error.message).toBe('Alex Morgan is booked on 4 Nov 2026, which is outside the new dates. Widen the dates to include it, or change the booking first.')
   expect(await prisma.provenanceEvent.count({ where: { entityType: 'Task', entityId: task.id, action: 'WORKING_PLAN_REVISED' } })).toBe(1)
   const unchanged = await request(app).get('/api/tasks/T102').set('Authorization', auth(manager))
   expect(unchanged.status).toBe(200)

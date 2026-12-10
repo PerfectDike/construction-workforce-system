@@ -87,21 +87,37 @@ export function friendlyError(error) {
   const messages = {
     SELF_DEPENDENCY: 'An activity cannot follow itself. Choose a different activity.',
     TASK_INACTIVE: 'This activity is inactive. Reactivate it in Planning before assigning or editing worker hours.',
-    OUTSIDE_APPROVED_DATES: 'Choose a work date inside this activity’s latest approved schedule. Milestones cannot receive worker hours.',
+    OUTSIDE_APPROVED_DATES: 'Pick a date within this activity’s approved dates. Checkpoint milestones cannot take worker hours.',
     SKILL_MISMATCH: 'This worker is missing a skill required for the activity. Choose another worker or review the required skills.',
     AVAILABILITY_UNKNOWN: 'No availability is recorded for this worker on this date. Set their availability before allocating hours.',
     OVER_CAPACITY: 'These hours exceed the worker’s remaining availability on this date. Reduce the hours or choose another worker or date.',
     ALLOCATION_UNCHANGED: 'Change the worker, work date, or hours before saving.',
-    ALLOCATION_CHANGED: 'This assignment was already updated or cancelled. Refresh the activity to view the latest records.',
-    ALLOCATION_HAS_UPDATES: details.updateId
-      ? `Allocation #${details.allocationId} has site update #${details.updateId}. Review that update before changing or cancelling the assignment.`
-      : 'This assignment has a site update. Review that update before changing or cancelling the assignment.',
-    DUPLICATE_UPDATE: details.updateId
-      ? `Update #${details.updateId} is already ${details.status === 'SUBMITTED' ? 'awaiting approval' : 'approved'} for this work. Review it before submitting another entry.`
-      : 'An update for this work is already pending or approved. Review it before submitting another entry.',
-    STALE_CORRECTION: 'The entry you chose has changed. Refresh the site updates and choose the current approved entry.',
-    INVALID_CORRECTION: 'Choose a current approved entry for the same activity and work date to correct.',
-    BASELINE_UNCHANGED: 'The working schedule has not changed. Edit and save an activity before approving another version.'
+    ALLOCATION_CHANGED: 'Someone already changed or cancelled this worker booking. Refresh the page to see the latest bookings.',
+    ALLOCATION_HAS_UPDATES: 'A site report is linked to this worker booking. Reject or withdraw that report in Site updates first, then change the booking.',
+    DUPLICATE_UPDATE: details.status === 'APPROVED'
+      ? 'This work already has an approved report. To change it, send a correction and choose that report as the one you are correcting.'
+      : 'A report for this work is already waiting for the project manager. Wait for their decision before sending another.',
+    STALE_CORRECTION: 'The report you are correcting was changed by someone else. Refresh the page, then try again.',
+    INVALID_CORRECTION: 'Choose the current approved report for this activity and day as the one you are correcting.',
+    BASELINE_UNCHANGED: 'The working schedule has not changed. Edit and save an activity before approving another version.',
+    BASELINE_REQUIRED: 'This activity is not on the approved schedule yet. A project manager needs to approve the schedule before anyone can report on it.',
+    SELF_APPROVAL: 'You sent this report, so another manager must approve it.',
+    UNAUTHENTICATED: 'Please sign in again.',
+    INVALID_CREDENTIALS: 'Email or password is incorrect.',
+    TOO_MANY_ATTEMPTS: 'Too many tries. Please wait 15 minutes, then try again.',
+    FORBIDDEN: 'Your account does not have access to this. Ask your administrator if you need it.',
+    NOT_FOUND: 'We could not find that. It may have been removed. Refresh the page.',
+    TASK_NOT_FOUND: 'This activity could not be found. It may have been removed. Refresh the page.',
+    PROJECT_NOT_FOUND: 'This project could not be found, or you are no longer on it. Refresh the page.',
+    WORKER_NOT_FOUND: 'This worker is no longer in the directory. Refresh the page and choose another worker.',
+    ALLOCATION_NOT_FOUND: 'This worker booking no longer exists. Refresh the page.',
+    BASELINE_NOT_FOUND: 'That schedule version no longer exists. Choose another version.',
+    INVALID_BASELINE: 'That schedule version no longer exists. Choose another version.',
+    ACCOUNT_EXISTS: 'An account with this email already exists.',
+    TASK_EXISTS: 'An activity with this ID already exists. Use a different ID.',
+    TASK_WORKING: 'This activity is already active.',
+    INVALID_JSON: 'Something went wrong. Refresh the page and try again.',
+    INVALID_PROJECT: 'Something went wrong. Refresh the page and try again.'
   }
   return messages[error?.code] || error?.message || 'Something went wrong. Try again.'
 }
@@ -173,20 +189,19 @@ export async function call(path, { token, method = 'GET', data, signal } = {}) {
     if (response.status === 401 && token && !path.startsWith('/auth/login')) {
       throw new Error('Your session has expired. Sign in again.')
     }
-    if (body === null && /^\s*</.test(text)) {
-      throw new Error(response.status === 404
-        ? 'This API endpoint is unavailable. Restart your local backend or deploy the matching backend version.'
-        : `Server error (${response.status}). Check backend configuration.`)
+    if (!body?.error) {
+      console.error(`Request to ${path} failed with ${response.status}`, text.slice(0, 500))
+      throw new Error(response.status >= 500 || response.status === 404
+        ? 'Something went wrong on our side. Your last change may not have saved. Refresh the page and check.'
+        : 'Something went wrong. Refresh the page and try again.')
     }
-    const error = new Error(
-      body?.error?.message ||
-      (text && text.length < 180 ? text.trim() : `Server error (${response.status}). Check backend configuration.`)
-    )
-    error.code = body?.error?.code
-    error.details = body?.error?.details
+    const error = new Error(body.error.message || 'Something went wrong. Refresh the page and try again.')
+    error.code = body.error.code
+    error.details = body.error.details
+    error.message = friendlyError(error)
     throw error
   }
-  if (body === null) throw new Error('Unexpected non-JSON response from the server.')
+  if (body === null) throw new Error('Something went wrong on our side. Refresh the page and try again.')
   if (method !== 'GET' && method !== 'HEAD' && !path.startsWith('/auth/login') && !path.endsWith('/ml/estimate')) {
     notifyLiveSync()
   }
@@ -287,35 +302,34 @@ export function baselineScheduleChanges(workingTasks = [], baseline) {
 
 export function safeCsvCell(value) {
   const raw = value == null ? '' : String(value)
-  const protectedText = /^[=+@\-\t\r]/.test(raw) ? `'${raw}` : raw
+  const isNumber = typeof value === 'number' && Number.isFinite(value)
+  const protectedText = !isNumber && /^[=+@\-\t\r]/.test(raw) ? `'${raw}` : raw
   return `"${protectedText.replaceAll('"', '""')}"`
 }
 
+const CSV_STATUS = { finished: 'Finished', unfinished: 'In progress', not_reported: 'No update yet' }
+
 export function buildProjectCsv(report) {
   const columns = [
-    'Project ID', 'Baseline version', 'Report date', 'Period start', 'Period end',
-    'Activity ID', 'Activity', 'Status', 'Progress %', 'Baseline finish', 'Actual finish',
-    'Finish variance days', 'Planned hours', 'Recorded hours', 'Baseline source ID',
-    'Allocation source IDs', 'Update source IDs'
+    'Project', 'Plan version', 'Status as at', 'Hours counted from', 'Hours counted to',
+    'Activity ID', 'Activity', 'Status', 'Progress %', 'Planned finish', 'Actual finish',
+    'Days late (negative = early)', 'Hours booked', 'Hours worked (approved)'
   ]
   const rows = report.tasks.map(row => [
-    report.project.sharedId,
+    report.project.name || report.project.sharedId,
     report.baseline.versionNo,
     report.reportDate,
     report.from,
     report.to,
     row.taskId,
     row.title,
-    row.status,
+    row.overdue && row.status === 'unfinished' ? 'Overdue' : (CSV_STATUS[row.status] || row.status),
     row.progressPercent == null ? '' : row.progressPercent,
     day(row.baselineFinish),
     day(row.actualFinish),
     row.finishVarianceDays,
     row.plannedHours,
-    row.recordedHours,
-    row.sources.baselineId,
-    row.sources.allocations.map(source => source.id).join('; '),
-    row.sources.updates.map(source => source.id).join('; ')
+    row.recordedHours
   ])
   return [columns, ...rows].map(row => row.map(safeCsvCell).join(',')).join('\r\n')
 }

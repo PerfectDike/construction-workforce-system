@@ -14,7 +14,7 @@ function input(body) {
   if (typeof workerId !== 'string' || !workerId.trim() ||
       !/^\d{4}-\d{2}-\d{2}$/.test(workDate || '') || typeof hours !== 'number' ||
       !Number.isFinite(hours) || hours <= 0 || !hasAtMostTwoDecimals(hours)) {
-    throw fail(422, 'INVALID_ALLOCATION', 'A worker, task, date and positive hours with at most two decimal places are required')
+    throw fail(422, 'INVALID_ALLOCATION', 'Choose a worker and a date, and enter hours above 0 (for example 7.5).')
   }
   let day
   try { day = toDate(workDate) } catch (_) { throw fail(422, 'INVALID_DATE', 'Enter a valid calendar date') }
@@ -41,7 +41,7 @@ router.get('/tasks/:taskId/workforce-options', async (req, res, next) => {
     if (req.query.excludeAllocationId !== undefined && req.query.excludeAllocationId !== '') {
       excludeId = Number(req.query.excludeAllocationId)
       if (!Number.isInteger(excludeId) || excludeId < 1) {
-        throw fail(422, 'INVALID_ALLOCATION', 'Invalid excluded allocation ID')
+        throw fail(422, 'INVALID_ALLOCATION', 'This worker booking could not be found. Refresh the page.')
       }
     }
     const [baseline, workers] = await Promise.all([
@@ -106,7 +106,7 @@ router.patch('/projects/:projectId/workers/:workerId/availability/:workDate', as
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
     if (typeof availableHours !== 'number' || !Number.isFinite(availableHours) || availableHours < 0 || availableHours > 24 ||
         !hasAtMostTwoDecimals(availableHours)) {
-      throw fail(422, 'INVALID_AVAILABILITY', 'Availability must be between 0 and 24 hours with at most two decimal places')
+      throw fail(422, 'INVALID_AVAILABILITY', 'Enter available hours between 0 and 24 (for example 7.5).')
     }
     if (!reason) throw fail(422, 'REASON_REQUIRED', 'Give a reason for the availability change')
     const worker = await prisma.worker.findUnique({ where: { sharedId: req.params.workerId } })
@@ -164,13 +164,13 @@ router.post('/projects/:projectId/workers/:workerId/availability-range', async (
       throw fail(422, 'INVALID_DATE', 'Enter valid start and end calendar dates')
     }
     if (startDay.toISOString().slice(0, 10) !== fromDate || endDay.toISOString().slice(0, 10) !== endDateText || endDay < startDay) {
-      throw fail(422, 'INVALID_DATE', 'End date must not precede start date')
+      throw fail(422, 'INVALID_DATE', 'The end date must be on or after the start date.')
     }
     const spanDays = Math.round((endDay.valueOf() - startDay.valueOf()) / 86400000) + 1
     if (spanDays > 62) throw fail(422, 'INVALID_DATE', 'Choose a range of up to 62 calendar days at a time')
     if (typeof availableHours !== 'number' || !Number.isFinite(availableHours) || availableHours < 0 || availableHours > 24 ||
         !hasAtMostTwoDecimals(availableHours)) {
-      throw fail(422, 'INVALID_AVAILABILITY', 'Availability must be between 0 and 24 hours with at most two decimal places')
+      throw fail(422, 'INVALID_AVAILABILITY', 'Enter available hours between 0 and 24 (for example 7.5).')
     }
     if (!reason) throw fail(422, 'REASON_REQUIRED', 'Give a reason for the availability change')
     const worker = await prisma.worker.findUnique({ where: { sharedId: req.params.workerId } })
@@ -183,7 +183,7 @@ router.post('/projects/:projectId/workers/:workerId/availability-range', async (
       if (weekdaysOnly && (dow === 0 || dow === 6)) continue
       days.push(current)
     }
-    if (!days.length) throw fail(422, 'INVALID_DATE', 'No matching weekdays fall inside the selected date range')
+    if (!days.length) throw fail(422, 'INVALID_DATE', 'None of the chosen weekdays fall between those dates. Widen the dates or pick other days.')
 
     const normalizedAvailable = roundHours(availableHours)
     const capacityHours = roundHours(Math.min(normalizedAvailable, Number(worker.dailyCapacityHours)))
@@ -273,7 +273,7 @@ router.post('/allocations', async (req, res, next) => {
   try {
     const values = input(req.body)
     const taskRef = String(req.body.taskId ?? '')
-    if (!taskRef) throw fail(422, 'INVALID_ALLOCATION', 'A task is required')
+    if (!taskRef) throw fail(422, 'INVALID_ALLOCATION', 'Choose an activity.')
     const task = await prisma.task.findUnique({
       where: /^\d+$/.test(taskRef) ? { id: Number(taskRef) } : { sharedId: taskRef },
       include: { skills: true }
@@ -295,7 +295,7 @@ router.post('/allocations', async (req, res, next) => {
 router.patch('/allocations/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id)
-    if (!Number.isInteger(id) || id < 1) throw fail(422, 'INVALID_ALLOCATION', 'Invalid allocation ID')
+    if (!Number.isInteger(id) || id < 1) throw fail(422, 'INVALID_ALLOCATION', 'This worker booking could not be found. Refresh the page.')
     const original = await prisma.allocation.findUnique({ where: { id }, include: { task: { include: { skills: true } } } })
     if (!original) throw fail(404, 'ALLOCATION_NOT_FOUND', 'Allocation not found')
     await requireProject(req.actor, original.task.projectId, ['PROJECT_MANAGER'])
@@ -341,7 +341,7 @@ router.patch('/allocations/:id', async (req, res, next) => {
 router.post('/allocations/:id/cancel', async (req, res, next) => {
   try {
     const id = Number(req.params.id)
-    if (!Number.isInteger(id) || id < 1) throw fail(422, 'INVALID_ALLOCATION', 'Invalid allocation ID')
+    if (!Number.isInteger(id) || id < 1) throw fail(422, 'INVALID_ALLOCATION', 'This worker booking could not be found. Refresh the page.')
     const allocation = await prisma.allocation.findUnique({ where: { id }, include: { task: true } })
     if (!allocation) throw fail(404, 'ALLOCATION_NOT_FOUND', 'Allocation not found')
     await requireProject(req.actor, allocation.task.projectId, ['PROJECT_MANAGER'])

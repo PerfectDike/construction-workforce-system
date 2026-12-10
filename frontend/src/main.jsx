@@ -70,7 +70,7 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
   if (tasksLoading) {
     return <section><h3>Project activities</h3><TableSkeleton rows={5} cols={5} label="Loading project activities" /></section>
   }
-  if (!projectTasks.length) return <p className="empty-state">No activities in this project yet. Click &quot;Add activity&quot; above to create the first activity.</p>
+  if (!projectTasks.length) return <p className="empty-state">{section === 'planning' ? 'No activities yet. Select \u201cAdd activity\u201d above to create the first one.' : 'No activities yet. A project manager adds them in Planning.'}</p>
 
   return <section>
     {section === 'planning' && <div className={`plan-version-status${latestBaselineVersion == null || draftChangedCount > 0 ? ' has-changes' : ''}`}>
@@ -78,31 +78,30 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
         {latestBaselineVersion == null
           ? 'Draft schedule (not approved yet)'
           : draftChangedCount > 0
-            ? `Approved Version ${latestBaselineVersion} active · ${draftChangedCount} activity change(s) in draft`
-            : `Approved Version ${latestBaselineVersion} active (all draft dates locked)`}
+            ? `Version ${latestBaselineVersion} is approved. ${draftChangedCount} ${draftChangedCount === 1 ? 'activity has' : 'activities have'} unapproved changes.`
+            : `Version ${latestBaselineVersion} is approved. No unapproved changes.`}
       </strong>
       <span>
         {latestBaselineVersion == null
-          ? 'Step 1: Add or edit activities below. Step 2: Click "Approve schedule" above to lock Version 1.'
+          ? 'Add or edit your activities below, then select \u201cApprove schedule\u201d to make Version 1 official.'
           : draftChangedCount > 0
-            ? 'Review your draft edits and click "Approve schedule" above to lock a new schedule version.'
-            : 'Edit any activity below if dates change, then approve a new version.'}
+            ? 'Review your changes below, then select \u201cApprove schedule\u201d to save them as a new version.'
+            : 'If dates change, edit the activity below, then approve a new version.'}
       </span>
       {(latestBaselineVersion == null || draftChangedCount > 0) && openBaseline &&
         <button type="button" onClick={openBaseline}>Approve schedule</button>}
     </div>}
 
     {section === 'workforce' && latestBaselineVersion == null && <div className="next-step">
-      <strong>Start in Planning: Approve the project schedule first</strong>
-      <p>Approve Version 1 of the project schedule before booking workers onto activities.</p>
+      <strong>Approve the schedule first</strong>
+      <p>You can book workers once the project schedule is approved.</p>
       {openBaseline && <button type="button" onClick={openBaseline}><Icon name="arrowRight" />Approve project schedule</button>}
     </div>}
 
     <div className="section-head-row">
       <div>
-        <h3>{section === 'planning' ? 'Activities' : section === 'site' && canManage ? 'Step 2 · All project activities' : 'Choose an activity'} ({filtered.length}{showInactive || !inactiveCount ? '' : ` active of ${projectTasks.length}`})</h3>
-        {section === 'workforce' && latestBaselineVersion != null && <p className="explanation">Click &quot;Assign workers&quot; on an activity to pick a date, check available workers, or set shift availability (using Approved Version {latestBaselineVersion}).</p>}
-        {section === 'site' && !canManage && <p className="explanation">Click &quot;Report work&quot; on an activity below to submit percentage progress or worker shift hours.</p>}
+        <h3>{section === 'planning' ? 'Activities' : section === 'site' && canManage ? 'All activities' : 'Choose an activity'} ({filtered.length}{showInactive || !inactiveCount ? '' : ` active of ${projectTasks.length}`})</h3>
+        {section === 'workforce' && latestBaselineVersion != null && <p className="explanation">Choose an activity to book workers or set availability. Workers are booked against the dates in Version {latestBaselineVersion}.</p>}
       </div>
       <div className="activity-list-controls">
         {section === 'workforce' && latestBaselineVersion != null && <div className="report-filters" role="group" aria-label="Filter workforce activities">
@@ -127,10 +126,10 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
           {section !== 'planning' && <th scope="col" className="sticky-col">ID</th>}
           <th scope="col">Activity</th>
           <th scope="col">{datesHeader}</th>
-          {section === 'planning' && <th scope="col">Must follow</th>}
-          {(section === 'planning' || section === 'workforce') && <th scope="col">{section === 'planning' ? 'Required skill' : 'Skills'}</th>}
+          {section === 'planning' && <th scope="col">Starts after</th>}
+          {(section === 'planning' || section === 'workforce') && <th scope="col">Trades needed</th>}
           {section === 'planning' && <th scope="col">Schedule state</th>}
-          {(section === 'workforce' || section === 'site') && <th scope="col">{section === 'workforce' ? 'Booked workers' : 'Reporting mode'}</th>}
+          {(section === 'workforce' || section === 'site') && <th scope="col">Booked workers</th>}
           {section === 'site' && canManage && <th scope="col">Pending</th>}
           {showInactive && <th scope="col">Status</th>}
           <th scope="col">Action</th>
@@ -149,8 +148,8 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
                 ? (task.approvedSchedule ? `${day(task.approvedSchedule.startDate)} to ${day(task.approvedSchedule.finishDate)}` : <span className="explanation">Draft (not approved yet)</span>)
                 : `${day(task.startDate)} to ${day(task.finishDate)}`}
             </td>
-            {section === 'planning' && <td data-label="Must follow"><ExpandableText text={task.predecessorIds?.join(', ')} fallback="None" /></td>}
-            {(section === 'planning' || section === 'workforce') && <td data-label={section === 'planning' ? 'Required skill' : 'Skills'}><ExpandableText text={task.skillNames?.join(', ')} fallback="None" /></td>}
+            {section === 'planning' && <td data-label="Starts after"><ExpandableText text={task.predecessorIds?.join(', ')} fallback="None" /></td>}
+            {(section === 'planning' || section === 'workforce') && <td data-label="Trades needed"><ExpandableText text={task.skillNames?.join(', ')} fallback="None" /></td>}
             {section === 'planning' && <td data-label="Schedule state" className="nowrap">
               {task.status !== 'WORKING'
                 ? <StatusBadge tone="muted">Inactive</StatusBadge>
@@ -158,9 +157,9 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
                   ? <StatusBadge tone="warn">Draft only</StatusBadge>
                   : isDraftEdited
                     ? <StatusBadge tone="warn">Draft edited</StatusBadge>
-                    : <StatusBadge tone="ok">Locked (v{latestBaselineVersion})</StatusBadge>}
+                    : <StatusBadge tone="ok">Approved (v{latestBaselineVersion})</StatusBadge>}
             </td>}
-            {(section === 'workforce' || section === 'site') && <td data-label={section === 'workforce' ? 'Booked workers' : 'Reporting mode'} className="nowrap">
+            {(section === 'workforce' || section === 'site') && <td data-label="Booked workers" className="nowrap">
               {task.approvedAllocationCount
                 ? <StatusBadge tone="ok">{task.approvedAllocationCount} booked{task.approvedAllocationHours ? ` · ${task.approvedAllocationHours} h` : ''}</StatusBadge>
                 : isMilestoneTask
@@ -169,7 +168,7 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
                     ? <StatusBadge tone="warn">Approve schedule first</StatusBadge>
                     : section === 'workforce'
                       ? <StatusBadge tone="warn">Needs workers</StatusBadge>
-                      : <StatusBadge tone="brand">Progress %</StatusBadge>}
+                      : <StatusBadge tone="muted">None booked</StatusBadge>}
             </td>}
             {section === 'site' && canManage && <td data-label="Pending" className="nowrap">
               {task.pendingUpdateCount ? <StatusBadge tone="warn">{task.pendingUpdateCount} pending</StatusBadge> : '0'}
@@ -179,11 +178,11 @@ function ActivityListSection({ section, canManage, projectTasks, latestBaselineV
             </td>}
             <td data-label="Action">
               {section === 'workforce' && isMilestoneTask ? (
-                <span className="explanation">No hours needed</span>
+                <span className="explanation">Milestone, no hours</span>
               ) : (
                 <button type="button" onClick={() => onSelectTask(task.sharedId || String(task.id))}>
                   <Icon name="arrowRight" />{section === 'planning' ? (task.status === 'WORKING' ? 'Edit plan' : 'View plan')
-                    : section === 'workforce' ? (task.approvedAllocationCount ? 'Manage workers' : 'Assign workers')
+                    : section === 'workforce' ? (task.approvedAllocationCount ? 'Manage bookings' : 'Book workers')
                       : canManage ? (task.pendingUpdateCount ? 'Review updates' : 'View updates') : 'Report work'}
                 </button>
               )}
@@ -221,6 +220,7 @@ export function App() {
   const [visit, setVisit] = useState(0)
   const [taskListVersion, setTaskListVersion] = useState(0)
   const [syncTick, setSyncTick] = useState(0)
+  const [syncFailed, setSyncFailed] = useState(false)
   const [sessionExpiringSoon, setSessionExpiringSoon] = useState(false)
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('resetToken') || '')
   const [recoveryMode, setRecoveryMode] = useState(false)
@@ -230,6 +230,7 @@ export function App() {
   const taskReturnFocusRef = useRef(null)
   const taskDrawerRef = useRef(null)
   const taskDrawerCloseRef = useRef(null)
+  const pickLandingRef = useRef(!initialHash.section)
 
   useEffect(() => {
     if (section !== 'planning' || planningPanel !== 'activity' || taskId) setShowAddActivity(false)
@@ -322,11 +323,16 @@ export function App() {
     call('/projects', { token: session.token, signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return
+        setSyncFailed(false)
         setProjects(result.projects)
         setProjectId(current => result.projects.some(p => p.sharedId === current) ? current : (result.projects[0]?.sharedId || ''))
         setProjectsError('')
       })
-      .catch(error => { if (!controller.signal.aborted && isInitial) setProjectsError(error.message) })
+      .catch(error => {
+        if (controller.signal.aborted) return
+        if (isInitial) setProjectsError(error.message)
+        else setSyncFailed(true)
+      })
       .finally(() => { if (!controller.signal.aborted && isInitial) setProjectsLoading(false) })
     return () => controller.abort()
   }, [session, projectsRetry, syncTick])
@@ -365,6 +371,12 @@ export function App() {
     ...(selectedProject ? [['reports', 'Reports']] : []),
     ...(canManage ? [['ml', 'Duration estimator']] : [])
   ]
+
+  useEffect(() => {
+    if (!session || !selectedProject || !pickLandingRef.current) return
+    pickLandingRef.current = false
+    if (canSite && !canManage && section === 'overview') setSection('site')
+  }, [session, selectedProject, canSite, canManage, section])
 
   useEffect(() => {
     if (session && projects.length && !sections.some(([key]) => key === section)) {
@@ -408,7 +420,7 @@ export function App() {
   }
 
   const shell = <main className={session ? 'app-shell' : 'auth-shell'}>
-    <header className="app-header"><div className="brand"><BrandMark /><h1>CWS</h1></div>
+    <header className="app-header"><div className="brand"><BrandMark /><h1><span aria-hidden="true">CWS</span><span className="sr-only">Construction Workforce System</span></h1></div>
       {session && <>
         <button ref={menuButtonRef} className="menu-toggle" type="button" aria-controls="main-navigation" aria-expanded={menuOpen} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} onClick={() => setMenuOpen(open => !open)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -425,10 +437,11 @@ export function App() {
         <div className="account"><span>{session.user.loginLabel}</span><button type="button" onClick={signOut}><Icon name="logout" />Sign out</button></div>
       </>}
     </header>
+    {session && syncFailed && <StatusBanner kind="info" message="Can't reach the server to check for new changes. What you see may be out of date. We'll keep trying." />}
     {session && menuOpen && <button type="button" className="nav-backdrop" aria-label="Close navigation menu" onClick={() => closeMenu(true)} />}
 
     {!session && resetToken ? <>
-      <h2>Reset password</h2>
+      <h2>Choose a new password</h2>
       <ActionForm button="Save password" pendingLabel="Saving password..." onSave={async values => {
         const result = await call('/auth/recovery/reset', {
           method: 'POST', data: { token: resetToken, newPassword: values.get('newPassword') }
@@ -438,22 +451,22 @@ export function App() {
         setRecoveryMessage(result.message)
         return result.message
       }}>
-        <PasswordInput label="New password" hint="at least 12 characters" name="newPassword" autoComplete="new-password" minLength="12" required />
+        <PasswordInput label="New password" hint="12 or more characters" name="newPassword" autoComplete="new-password" minLength="12" required />
       </ActionForm>
       <button type="button" onClick={() => { window.history.replaceState({}, '', window.location.pathname); setResetToken('') }}>Back to sign in</button>
     </> : !session && recoveryMode ? <>
-      <h2>Recover account</h2>
+      <h2>Forgot your password?</h2>
       {capabilities.mailConfigured ? <>
-        <p>Enter your account email to request a password reset link.</p>
-        <ActionForm button="Request reset link" pendingLabel="Sending link..." onSave={async values => {
+        <p>Enter the email you sign in with and we will send you a link to choose a new password. The link works for 30 minutes.</p>
+        <ActionForm button="Send me a reset link" pendingLabel="Sending..." onSave={async values => {
           const result = await call('/auth/recovery/request', {
             method: 'POST', data: { loginLabel: values.get('email') }
           })
           return result.message
         }}>
-          <label>Account email<input name="email" type="email" autoComplete="username" required /></label>
+          <label>Email<input name="email" type="email" autoComplete="username" required /></label>
         </ActionForm>
-      </> : <StatusBanner kind="info" message="Password reset via email is disabled in this environment. Ask an administrator to issue a temporary password in Setup." />}
+      </> : <StatusBanner kind="info" message="Reset links by email are not available here. Ask your administrator for a new temporary password." />}
       <button type="button" onClick={() => setRecoveryMode(false)}>Back to sign in</button>
     </> : !session ? <>
       <h2>Sign in</h2>
@@ -464,6 +477,7 @@ export function App() {
         })
         setSession(signedIn)
         const parsed = parseHashState(window.location.hash)
+        pickLandingRef.current = !parsed.section
         setSection(parsed.section || (signedIn.user.role === 'ADMIN' ? 'setup' : 'overview'))
       }}>
         <label>Email<input name="email" type="email" autoComplete="username" required /></label>
@@ -472,7 +486,7 @@ export function App() {
       <button type="button" onClick={() => setRecoveryMode(true)}>Forgot password?</button>
     </> : <>
       {sessionExpiringSoon && <StatusBanner kind="info"
-        message="Your sign-in session expires in under 5 minutes. Save any edits or sign out and back in."
+        message="You will be signed out in under 5 minutes. Finish what you are doing, then sign in again."
         actionLabel="Sign out now" onAction={signOut} onDismiss={() => setSessionExpiringSoon(false)} />}
       {projectsError && <StatusBanner kind="error" message={projectsError} actionLabel="Retry" onAction={() => { setProjectsRetry(n => n + 1); setTaskListVersion(n => n + 1) }} onDismiss={() => setProjectsError('')} />}
       {projectsLoading && !projects.length && <section><SkeletonLines count={2} label="Loading projects" /></section>}
@@ -496,7 +510,7 @@ export function App() {
         {selectedProject && <>
           {section === 'planning' && canManage && planningPanel === 'activity' && !taskId && <div className="planning-toolbar">
             <div>
-              <p className="eyebrow">Step 1 · Draft &amp; lock schedule</p>
+              <p className="eyebrow">Step 1 · Plan the activities</p>
               <h2>Planning</h2>
             </div>
             <div className="planning-toolbar-actions">
@@ -507,14 +521,14 @@ export function App() {
 
           {section === 'workforce' && canManage && !taskId && <div className="planning-toolbar">
             <div>
-              <p className="eyebrow">Step 2 · Staff approved activities</p>
+              <p className="eyebrow">Step 3 · Book workers</p>
               <h2>Workforce</h2>
             </div>
           </div>}
 
           {section === 'site' && canSite && !taskId && <div className="planning-toolbar">
             <div>
-              <p className="eyebrow">{canManage ? 'Step 3 · Review & approve field updates' : 'Field reporting'}</p>
+              {canManage && <p className="eyebrow">Step 4 · Review site reports</p>}
               <h2>Site updates</h2>
             </div>
           </div>}
@@ -576,6 +590,7 @@ export function App() {
         </>}
 
         {isAdmin && section === 'setup' && <AdminSetup token={session.token} projects={projects} selectedProjectId={projectId} syncTick={syncTick}
+          onProjectsChanged={() => setSyncTick(n => n + 1)}
           onProjectCreated={project => {
             setProjects(current => [...current, { ...project, role: 'ADMIN' }])
             setProjectId(project.sharedId)

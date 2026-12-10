@@ -23,9 +23,9 @@ test('API errors hide HTML error pages while preserving structured validation me
   const originalFetch = globalThis.fetch
   try {
     globalThis.fetch = async () => ({ ok: false, status: 404, text: async () => '<!DOCTYPE html><pre>Cannot GET /api/ml/study-summary</pre>' })
-    await assert.rejects(call('/ml/study-summary'), /Restart your local backend/)
+    await assert.rejects(call('/ml/study-summary'), error => /Something went wrong on our side/.test(error.message) && !/backend|API|endpoint/i.test(error.message))
     globalThis.fetch = async () => ({ ok: false, status: 502, text: async () => '<html>Bad gateway</html>' })
-    await assert.rejects(call('/ml/study-summary'), /^Error: Server error \(502\)/)
+    await assert.rejects(call('/ml/study-summary'), error => /Something went wrong on our side/.test(error.message) && !/502|server error/i.test(error.message))
     globalThis.fetch = async () => ({ ok: false, status: 422, text: async () => JSON.stringify({ error: { message: 'Enter a positive duration' } }) })
     await assert.rejects(call('/ml/study-summary'), /Enter a positive duration/)
   } finally {
@@ -59,7 +59,9 @@ test('planning and assignment errors explain the affected work', async () => {
       return true
     })
     assert.match(friendlyError({ code: 'CIRCULAR_DEPENDENCY', details: { activities: [{ id: 'T101' }, { id: 'T102' }, { id: 'T101' }] } }), /T101 → T102 → T101/)
-    assert.match(friendlyError({ code: 'ALLOCATION_HAS_UPDATES', details: { allocationId: 5, updateId: 9 } }), /Allocation #5 has site update #9/)
+    assert.match(friendlyError({ code: 'ALLOCATION_HAS_UPDATES', details: { allocationId: 5, updateId: 9 } }), /site report is linked to this worker booking/)
+    assert.doesNotMatch(friendlyError({ code: 'DUPLICATE_UPDATE', details: { updateId: 9, status: 'SUBMITTED' } }), /#\d/)
+    assert.match(friendlyError({ code: 'INVALID_CREDENTIALS', message: 'Invalid sign-in details' }), /Email or password is incorrect/)
     assert.match(friendlyError({ code: 'ALLOCATION_UNCHANGED' }), /Change the worker, work date, or hours/)
     assert.match(friendlyError({ code: 'TASK_INACTIVE' }), /Reactivate it in Planning/)
   } finally {

@@ -14,7 +14,7 @@ router.get('/projects', async (req, res, next) => {
       const projects = await prisma.project.findMany({ orderBy: { id: 'asc' } })
       return res.json({ projects: projects.map(row => ({ id: row.id, sharedId: row.sharedId, name: row.name, status: row.status, role: 'ADMIN' })) })
     }
-    const memberships = await prisma.projectMembership.findMany({ where: { userId }, include: { project: true }, orderBy: { projectId: 'asc' } })
+    const memberships = await prisma.projectMembership.findMany({ where: { userId, project: { status: 'ACTIVE' } }, include: { project: true }, orderBy: { projectId: 'asc' } })
     res.json({ projects: memberships.map(row => ({ id: row.project.id, sharedId: row.project.sharedId, name: row.project.name,
       status: row.project.status, role: row.roleName || user.role.name })) })
   } catch (error) { next(error) }
@@ -81,19 +81,20 @@ router.get('/projects/:projectId/tasks', async (req, res, next) => {
   } catch (error) { next(error) }
 })
 const bad = (message, code = 'VALIDATION_ERROR', details) => Object.assign(new Error(message), { status: 422, code, details })
+const readableDate = value => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 const lookup = value => /^\d+$/.test(value) ? { id: Number(value) } : { sharedId: value }
 async function validateSkills(tx, ids) {
-  if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id < 1) || new Set(ids).size !== ids.length) throw bad('Choose valid required skills')
-  if (await tx.skill.count({ where: { id: { in: ids } } }) !== ids.length) throw bad('A required skill does not exist')
+  if (!Array.isArray(ids) || ids.some(id => !Number.isInteger(id) || id < 1) || new Set(ids).size !== ids.length) throw bad('Choose the required trades again. One of them is no longer valid.')
+  if (await tx.skill.count({ where: { id: { in: ids } } }) !== ids.length) throw bad('One of the chosen trades no longer exists. Choose the required trades again.')
   return ids
 }
 
 async function validateDependencies(tx, projectId, taskId, predecessorIds, proposed) {
-  if (!Array.isArray(predecessorIds) || new Set(predecessorIds.map(String)).size !== predecessorIds.length) throw bad('Predecessors must be a list of distinct task IDs')
+  if (!Array.isArray(predecessorIds) || new Set(predecessorIds.map(String)).size !== predecessorIds.length) throw bad('Each “Must follow” activity can only be added once.')
   const predecessors = []
   for (const id of predecessorIds) {
     const pred = await tx.task.findUnique({ where: lookup(String(id)) })
-    if (!pred || pred.projectId !== projectId || pred.status !== 'WORKING') throw bad('Each predecessor must exist in the same project')
+    if (!pred || pred.projectId !== projectId || pred.status !== 'WORKING') throw bad('One of the “Must follow” activities is not an active activity in this project. Remove it and try again.')
     predecessors.push(pred)
   }
   const all = await tx.taskDependency.findMany({ where: { successor: { projectId } } })
@@ -112,7 +113,7 @@ async function validateDependencies(tx, projectId, taskId, predecessorIds, propo
   byId.set(taskId, { ...byId.get(taskId), ...proposed })
   for (const edge of edges) {
     const pred = byId.get(edge.predecessorId), succ = byId.get(edge.successorId)
-    if (!pred || !succ) throw bad('Dependencies must reference active tasks in the same project')
+    if (!pred || !succ) throw bad('One of the “Must follow” activities is not an active activity in this project. Remove it and try again.')
     const earliest = pred.finishDate.valueOf() + (pred.isMilestone ? 0 : 86400000)
     if (succ.startDate.valueOf() < earliest) throw bad('A successor starts before its predecessor permits', 'DEPENDENCY_DATE_CONFLICT', {
       predecessor: { id: pred.sharedId || pred.taskCode, title: pred.title, finishDate: pred.finishDate.toISOString().slice(0, 10) },
@@ -271,10 +272,10 @@ router.patch('/tasks/:taskId', async (req, res, next) => {
     const task = await prisma.task.findUnique({ where: lookup(req.params.taskId), include: { predecessors: true, skills: true } })
     if (!task) return res.status(404).json({ error: { code: 'TASK_NOT_FOUND', message: 'Task not found' } })
     await requireProject(req.actor, task.projectId, ['PROJECT_MANAGER'])
-    if (task.status !== 'WORKING') throw Object.assign(new Error('Inactive task cannot be changed'), { status: 409, code: 'TASK_INACTIVE' })
+    if (task.status !== 'WORKING') throw Object.assign(new Error('This activity has been removed from the schedule. Add it back before changing it.'), { status: 409, code: 'PLAN_TASK_INACTIVE' })
     const { start, finish } = validateTaskDates({ startDate: req.body.startDate ?? task.startDate, finishDate: req.body.finishDate ?? task.finishDate, isMilestone: req.body.isMilestone ?? task.isMilestone })
     const title = req.body.title === undefined ? task.title : String(req.body.title).trim()
-    if (!title) throw bad('Task title is required')
+    if (!title) throw bad('Enter an activity title.')
     const proposed = { title, startDate: start, finishDate: finish, isMilestone: req.body.isMilestone ?? task.isMilestone }
     const predecessorIds = req.body.predecessorIds ?? task.predecessors.map(edge => edge.predecessorId)
     const saved = await prisma.$transaction(async tx => {
@@ -282,10 +283,10 @@ router.patch('/tasks/:taskId', async (req, res, next) => {
       const ids = await validateSkills(tx, req.body.skillIds ?? task.skills.map(row => row.skillId))
       const allocations = await tx.allocation.findMany({ where: { taskId: task.id, status: 'APPROVED' }, include: { worker: { include: { skills: true } } } })
       if (proposed.isMilestone && allocations.length) {
-        throw bad(`Milestone status would exclude approved allocation ${allocations[0].id}. Cancel that allocation first.`)
+        throw bad(`This cannot become a milestone while workers are booked on it. Cancel the booking for ${allocations[0].worker.label} on ${readableDate(allocations[0].workDate)} first.`, 'BOOKING_CONFLICT')
       }
       const mismatch = allocations.find(row => ids.some(id => !row.worker.skills.some(skill => skill.skillId === id)))
-      if (mismatch) throw bad(`Required skills would exclude approved allocation ${mismatch.id}. Revise that allocation first.`)
+      if (mismatch) throw bad(`${mismatch.worker.label}, booked on ${readableDate(mismatch.workDate)}, does not have the trades you are adding. Change or cancel that booking first.`, 'BOOKING_CONFLICT')
       const predecessors = await validateDependencies(tx, task.projectId, task.id, predecessorIds, proposed)
       const conflict = await tx.allocation.findFirst({
         where: { taskId: task.id, status: 'APPROVED', OR: [{ workDate: { lt: start } }, { workDate: { gt: finish } }] },
@@ -294,7 +295,7 @@ router.patch('/tasks/:taskId', async (req, res, next) => {
       })
       if (conflict) {
         const workDate = conflict.workDate.toISOString().slice(0, 10)
-        throw bad(`The proposed dates exclude allocation ${conflict.id} for ${conflict.worker.label} on ${workDate}.`)
+        throw bad(`${conflict.worker.label} is booked on ${readableDate(conflict.workDate)}, which is outside the new dates. Widen the dates to include it, or change the booking first.`, 'BOOKING_CONFLICT')
       }
       await tx.taskDependency.deleteMany({ where: { successorId: task.id } })
       if (predecessors.length) await tx.taskDependency.createMany({ data: predecessors.map(pred => ({ predecessorId: pred.id, successorId: task.id })) })
@@ -325,9 +326,9 @@ router.post('/projects/:projectId/tasks', async (req, res, next) => {
     await requireProject(req.actor, projectId, ['PROJECT_MANAGER'])
     const { taskCode, title, description, startDate, finishDate, isMilestone = false, predecessorIds = [], skillIds = [] } = req.body
     if (typeof taskCode !== 'string' || !/^T\d{3,}$/.test(taskCode) ||
-        typeof title !== 'string' || !title.trim()) throw bad('Use a task ID such as T107 and a title')
+        typeof title !== 'string' || !title.trim()) throw bad('Enter an activity ID like T107 and a title.')
     if (await prisma.task.findUnique({ where: { sharedId: taskCode } })) {
-      throw Object.assign(new Error('Task ID already exists'), { status: 409, code: 'TASK_EXISTS' })
+      throw Object.assign(new Error('An activity with this ID already exists. Use a different ID.'), { status: 409, code: 'TASK_EXISTS' })
     }
     const { start, finish } = validateTaskDates({ startDate, finishDate, isMilestone })
     // Create the task, skills and predecessor links as one atomic operation.
@@ -349,13 +350,13 @@ router.post('/tasks/:taskId/inactivate', async (req, res, next) => {
     if (!task) return res.status(404).json({ error: { code: 'TASK_NOT_FOUND', message: 'Task not found' } })
     await requireProject(req.actor, task.projectId, ['PROJECT_MANAGER'])
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
-    if (!reason) throw bad('Give a reason for marking the task inactive')
+    if (!reason) throw bad('Say why you are removing this activity from the schedule.')
     const saved = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "Task" WHERE id = ${task.id} FOR UPDATE`
       const current = await tx.task.findUniqueOrThrow({ where: { id: task.id } })
-      if (current.status !== 'WORKING') throw Object.assign(new Error('Task is already inactive'), { status: 409, code: 'TASK_INACTIVE' })
+      if (current.status !== 'WORKING') throw Object.assign(new Error('This activity is already removed from the schedule.'), { status: 409, code: 'PLAN_TASK_INACTIVE' })
       const successors = await tx.taskDependency.count({ where: { predecessorId: task.id, successor: { status: 'WORKING' } } })
-      if (successors) throw bad('Remove active successor dependencies before marking this task inactive')
+      if (successors) throw bad('Other activities start after this one. Change or remove those first, then remove this one.')
       const result = await tx.task.update({ where: { id: task.id }, data: { status: 'INACTIVE' } })
       await tx.provenanceEvent.create({ data: {
         entityType: 'Task', entityId: task.id, action: 'INACTIVATED',
@@ -373,11 +374,11 @@ router.post('/tasks/:taskId/reactivate', async (req, res, next) => {
     if (!task) return res.status(404).json({ error: { code: 'TASK_NOT_FOUND', message: 'Task not found' } })
     await requireProject(req.actor, task.projectId, ['PROJECT_MANAGER'])
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
-    if (!reason) throw bad('Give a reason for reactivating the task')
+    if (!reason) throw bad('Say why you are adding this activity back.')
     const saved = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "Task" WHERE id = ${task.id} FOR UPDATE`
       const current = await tx.task.findUniqueOrThrow({ where: { id: task.id }, include: { predecessors: true } })
-      if (current.status === 'WORKING') throw Object.assign(new Error('Task is already working'), { status: 409, code: 'TASK_WORKING' })
+      if (current.status === 'WORKING') throw Object.assign(new Error('This activity is already on the schedule.'), { status: 409, code: 'TASK_WORKING' })
       await validateDependencies(tx, current.projectId, current.id, current.predecessors.map(edge => edge.predecessorId), current)
       const result = await tx.task.update({ where: { id: task.id }, data: { status: 'WORKING' } })
       await tx.provenanceEvent.create({ data: {
@@ -400,7 +401,7 @@ router.post('/projects/:projectId/baselines', async (req, res, next) => {
       // Serialize approvals per project so simultaneous requests cannot create competing versions.
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`
       const tasks = await tx.task.findMany({ where: { projectId, status: 'WORKING' }, orderBy: { id: 'asc' } })
-      if (!tasks.length) throw bad('A baseline requires working tasks')
+      if (!tasks.length) throw bad('Add at least one active activity before approving the schedule.')
       tasks.forEach(validateTaskDates)
       const dependencies = await tx.taskDependency.findMany({ where: { successor: { projectId } } })
       try { assertAcyclic(dependencies) } catch (e) {
@@ -413,7 +414,7 @@ router.post('/projects/:projectId/baselines', async (req, res, next) => {
       const map = new Map(tasks.map(t => [t.id, t]))
       for (const edge of dependencies) {
         const a = map.get(edge.predecessorId), b = map.get(edge.successorId)
-        if (!a || !b) throw bad('A dependency references an inactive or missing activity', 'INVALID_DEPENDENCY')
+        if (!a || !b) throw bad('An activity that must finish first is inactive or missing. Remove it from “Must follow” or add it back.', 'INVALID_DEPENDENCY')
         const earliest = a.finishDate.valueOf() + (a.isMilestone ? 0 : 86400000)
         if (b.startDate.valueOf() < earliest) throw bad('A successor starts before its predecessor permits', 'DEPENDENCY_DATE_CONFLICT', {
           predecessor: { id: a.sharedId || a.taskCode, title: a.title, finishDate: a.finishDate.toISOString().slice(0, 10) },
@@ -426,7 +427,7 @@ router.post('/projects/:projectId/baselines', async (req, res, next) => {
         include: { tasks: true, dependencies: true }
       })
       const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
-      if (latest && !reason) throw bad('Give a reason for the revised baseline')
+      if (latest && !reason) throw bad('Add a note explaining what changed in this version.')
       if (latest) {
         const currentTasks = tasks.map(task => ({
           taskId: task.id, taskCode: task.taskCode, title: task.title,

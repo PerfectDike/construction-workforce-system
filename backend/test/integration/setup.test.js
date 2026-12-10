@@ -94,4 +94,28 @@ dbSuite('project and worker setup', () => {
       loginLabel: 'officer.two@example.test', password: rotated.body.temporaryPassword
     })).status).toBe(200)
   })
+
+  test('admin removes access and archives a project; archived projects leave member lists', async () => {
+    const created = await api('post', '/api/setup/projects', adminToken).send({ name: 'Cleanup project' })
+    const id = created.body.sharedId
+    const viewer = await prisma.user.findUniqueOrThrow({ where: { loginLabel: 'robin.dale@example.test' } })
+    await api('put', `/api/projects/${id}/memberships/${viewer.id}`, adminToken).send({ roleName: 'VIEWER' })
+    expect((await api('get', '/api/projects', viewerToken)).body.projects.map(row => row.sharedId)).toContain(id)
+
+    expect((await api('delete', `/api/projects/${id}/memberships/${viewer.id}`, managerToken)).status).toBe(403)
+    expect((await api('delete', `/api/projects/${id}/memberships/${viewer.id}`, adminToken)).status).toBe(200)
+    expect((await api('delete', `/api/projects/${id}/memberships/${viewer.id}`, adminToken)).status).toBe(404)
+    expect((await api('get', '/api/projects', viewerToken)).body.projects.map(row => row.sharedId)).not.toContain(id)
+
+    expect((await api('patch', `/api/setup/projects/${id}`, managerToken).send({ status: 'ARCHIVED' })).status).toBe(403)
+    expect((await api('patch', `/api/setup/projects/${id}`, adminToken).send({ status: 'DELETED' })).status).toBe(422)
+    const manager = await prisma.user.findUniqueOrThrow({ where: { loginLabel: 'morgan.ellis@example.test' } })
+    await api('put', `/api/projects/${id}/memberships/${manager.id}`, adminToken).send({ roleName: 'PROJECT_MANAGER' })
+    expect((await api('patch', `/api/setup/projects/${id}`, adminToken).send({ status: 'ARCHIVED' })).body.status).toBe('ARCHIVED')
+    expect((await api('get', '/api/projects', managerToken)).body.projects.map(row => row.sharedId)).not.toContain(id)
+    const adminList = (await api('get', '/api/projects', adminToken)).body.projects.find(row => row.sharedId === id)
+    expect(adminList.status).toBe('ARCHIVED')
+    expect((await api('patch', `/api/setup/projects/${id}`, adminToken).send({ status: 'ACTIVE' })).body.status).toBe('ACTIVE')
+    expect((await api('get', '/api/projects', managerToken)).body.projects.map(row => row.sharedId)).toContain(id)
+  })
 })

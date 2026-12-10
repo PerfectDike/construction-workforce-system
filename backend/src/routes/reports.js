@@ -88,8 +88,8 @@ router.get('/reports/projects/:projectId', async (req, res, next) => {
     const toText = req.query.to || reportDateText
     const from = calendarDate(fromText)
     const to = calendarDate(toText)
-    if (from > to) throw fail(422, 'INVALID_PERIOD', 'Period start must not follow period end')
-    if (to > reportDate) throw fail(422, 'INVALID_PERIOD', 'Period end must not follow the report date')
+    if (from > to) throw fail(422, 'INVALID_PERIOD', 'The period start must be on or before the period end.')
+    if (to > reportDate) throw fail(422, 'INVALID_PERIOD', 'The period end cannot be after the report date.')
     let baseline
     // Use a requested baseline when supplied; otherwise report against the latest approved version.
     if (req.query.baselineId) {
