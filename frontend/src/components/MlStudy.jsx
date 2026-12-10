@@ -154,7 +154,7 @@ export function MlStudy({ projectId, token }) {
             </ul>
           </div>
 
-          <div className="ml-cws-context" aria-label="How it relates to your projects">
+          <div className="ml-cws-context" aria-label="How it relates to our projects">
             <h3>How it relates to your projects</h3>
             <ul>
               <li><strong>Kept separate:</strong> An estimate never changes your schedule, bookings or site reports.</li>
