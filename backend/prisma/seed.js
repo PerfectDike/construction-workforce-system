@@ -67,6 +67,21 @@ async function main() {
       const predecessorId = tasks[predecessor].id, successorId = tasks[row.taskId].id
       await db.taskDependency.upsert({ where: { predecessorId_successorId: { predecessorId, successorId } }, create: { predecessorId, successorId }, update: {} })
     }
+    // Approve the schedule on projects that should start with an approved version.
+    for (const row of fixture.projects.filter(project => project.approveOnSeed)) {
+      const projectId = projects[row.projectId].id
+      if (await db.baseline.findFirst({ where: { projectId } })) continue
+      const manager = fixture.memberships.find(m => m.projectId === row.projectId && m.role === 'manager')
+      const planned = fixture.baselineTasks.filter(p => p.baselineId === row.currentBaselineId)
+      const baseline = await db.baseline.create({ data: { projectId, versionNo: 1, approvedById: users[manager.userId].id, reason: 'Initial approved schedule' } })
+      await db.baselineTask.createMany({ data: planned.map(p => {
+        const task = tasks[p.taskId]
+        return { baselineId: baseline.id, taskId: task.id, taskCode: task.taskCode, title: task.title, startDate: task.startDate, finishDate: task.finishDate, isMilestone: task.isMilestone }
+      }) })
+      const edges = planned.flatMap(p => p.predecessorTaskIds.map(before => ({ baselineId: baseline.id, predecessorId: tasks[before].id, successorId: tasks[p.taskId].id })))
+      if (edges.length) await db.baselineDependency.createMany({ data: edges })
+      await db.$executeRaw`UPDATE "Baseline" SET "sealedAt" = CURRENT_TIMESTAMP WHERE id = ${baseline.id}`
+    }
     // Seed workers and their skill profiles.
     const workers = {}
     for (const row of workforce.workers) {
@@ -78,11 +93,10 @@ async function main() {
       }
     }
     // Seed dated worker availability records.
-    for (const row of workforce.availability) {
-      const workerId = workers[row.workerId].id, workDate = date(row.date)
-      await db.workerAvailability.upsert({ where: { workerId_workDate: { workerId, workDate } }, create: { workerId, workDate, availableHours: row.availableHours }, update: {} })
-    }
-  }, { maxWait: 20000, timeout: 60000 })
+    await db.workerAvailability.createMany({ skipDuplicates: true, data: workforce.availability.map(row => ({
+      workerId: workers[row.workerId].id, workDate: date(row.date), availableHours: row.availableHours
+    })) })
+  }, { maxWait: 20000, timeout: 300000 })
   // Report the public fixture IDs alongside the generated database IDs.
   for (const model of ['project', 'task', 'worker']) {
     const rows = await prisma[model].findMany({ where: { sharedId: { not: null } }, select: { id: true, sharedId: true }, orderBy: { sharedId: 'asc' } })

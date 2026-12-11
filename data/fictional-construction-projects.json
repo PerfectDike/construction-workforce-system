@@ -23,6 +23,19 @@
       "name": "Pine Crescent Office Fit-Out",
       "description": "Office fit-out with partitioning, electrical and finishes",
       "currentBaselineId": null
+    },
+    {
+      "projectId": "P005",
+      "name": "Harbour Road Warehouse Conversion",
+      "description": "Convert a small warehouse into studio units: strip-out, drainage, electrics and fit-out",
+      "currentBaselineId": "B004",
+      "approveOnSeed": true
+    },
+    {
+      "projectId": "P006",
+      "name": "Elm Court Kitchen Refit",
+      "description": "Replace kitchens in four flats. The schedule is still a draft, ready for approval",
+      "currentBaselineId": null
     }
   ],
   "tasks": [
@@ -142,6 +155,103 @@
       "predecessorTaskIds": [
         "T203",
         "T205"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T301",
+      "projectId": "P005",
+      "name": "Measured survey",
+      "requiredSkill": "survey",
+      "predecessorTaskIds": [],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T302",
+      "projectId": "P005",
+      "name": "Strip-out",
+      "requiredSkill": "general",
+      "predecessorTaskIds": [
+        "T301"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T303",
+      "projectId": "P005",
+      "name": "New drainage runs",
+      "requiredSkill": "drainage",
+      "predecessorTaskIds": [
+        "T302"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T304",
+      "projectId": "P005",
+      "name": "First-fix electrics",
+      "requiredSkill": "electrical",
+      "predecessorTaskIds": [
+        "T302"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T305",
+      "projectId": "P005",
+      "name": "Studio unit fit-out",
+      "requiredSkill": "carpentry",
+      "predecessorTaskIds": [
+        "T303",
+        "T304"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T306",
+      "projectId": "P005",
+      "name": "Handover inspection",
+      "requiredSkill": null,
+      "predecessorTaskIds": [
+        "T305"
+      ],
+      "isMilestone": true
+    },
+    {
+      "taskId": "T401",
+      "projectId": "P006",
+      "name": "Remove old kitchens",
+      "requiredSkill": "general",
+      "predecessorTaskIds": [],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T402",
+      "projectId": "P006",
+      "name": "Plumbing first fix",
+      "requiredSkill": "plumbing",
+      "predecessorTaskIds": [
+        "T401"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T403",
+      "projectId": "P006",
+      "name": "Fit new units",
+      "requiredSkill": "carpentry",
+      "predecessorTaskIds": [
+        "T402"
+      ],
+      "isMilestone": false
+    },
+    {
+      "taskId": "T404",
+      "projectId": "P006",
+      "name": "Decorate",
+      "requiredSkill": "painting",
+      "predecessorTaskIds": [
+        "T403"
       ],
       "isMilestone": false
     }
@@ -307,6 +417,93 @@
         "T203",
         "T205"
       ]
+    },
+    {
+      "baselineId": "B004",
+      "taskId": "T301",
+      "plannedStart": "2027-01-04",
+      "plannedFinish": "2027-01-05",
+      "predecessorTaskIds": []
+    },
+    {
+      "baselineId": "B004",
+      "taskId": "T302",
+      "plannedStart": "2027-01-06",
+      "plannedFinish": "2027-01-12",
+      "predecessorTaskIds": [
+        "T301"
+      ]
+    },
+    {
+      "baselineId": "B004",
+      "taskId": "T303",
+      "plannedStart": "2027-01-13",
+      "plannedFinish": "2027-01-20",
+      "predecessorTaskIds": [
+        "T302"
+      ]
+    },
+    {
+      "baselineId": "B004",
+      "taskId": "T304",
+      "plannedStart": "2027-01-13",
+      "plannedFinish": "2027-01-22",
+      "predecessorTaskIds": [
+        "T302"
+      ]
+    },
+    {
+      "baselineId": "B004",
+      "taskId": "T305",
+      "plannedStart": "2027-01-25",
+      "plannedFinish": "2027-02-05",
+      "predecessorTaskIds": [
+        "T303",
+        "T304"
+      ]
+    },
+    {
+      "baselineId": "B004",
+      "taskId": "T306",
+      "plannedStart": "2027-02-08",
+      "plannedFinish": "2027-02-08",
+      "predecessorTaskIds": [
+        "T305"
+      ]
+    },
+    {
+      "baselineId": "B005",
+      "taskId": "T401",
+      "plannedStart": "2027-02-01",
+      "plannedFinish": "2027-02-03",
+      "predecessorTaskIds": []
+    },
+    {
+      "baselineId": "B005",
+      "taskId": "T402",
+      "plannedStart": "2027-02-04",
+      "plannedFinish": "2027-02-08",
+      "predecessorTaskIds": [
+        "T401"
+      ]
+    },
+    {
+      "baselineId": "B005",
+      "taskId": "T403",
+      "plannedStart": "2027-02-09",
+      "plannedFinish": "2027-02-17",
+      "predecessorTaskIds": [
+        "T402"
+      ]
+    },
+    {
+      "baselineId": "B005",
+      "taskId": "T404",
+      "plannedStart": "2027-02-18",
+      "plannedFinish": "2027-02-22",
+      "predecessorTaskIds": [
+        "T403"
+      ]
     }
   ],
   "users": [
@@ -361,6 +558,36 @@
       "userId": "U004",
       "projectId": "P002",
       "role": "manager"
+    },
+    {
+      "userId": "U001",
+      "projectId": "P005",
+      "role": "manager"
+    },
+    {
+      "userId": "U001",
+      "projectId": "P006",
+      "role": "manager"
+    },
+    {
+      "userId": "U002",
+      "projectId": "P005",
+      "role": "site_officer"
+    },
+    {
+      "userId": "U002",
+      "projectId": "P006",
+      "role": "site_officer"
+    },
+    {
+      "userId": "U003",
+      "projectId": "P005",
+      "role": "viewer"
+    },
+    {
+      "userId": "U003",
+      "projectId": "P006",
+      "role": "viewer"
     }
   ]
 }

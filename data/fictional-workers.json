@@ -5,7 +5,7 @@
       "name": "Alex Morgan",
       "skills": [
         "drainage",
-        "survey", 
+        "survey",
         "general"
       ]
     },
@@ -29,6 +29,32 @@
       "name": "Taylor Brooks",
       "skills": [
         "painting"
+      ]
+    },
+    {
+      "workerId": "W013",
+      "name": "Priya Nair",
+      "skills": [
+        "electrical",
+        "general"
+      ]
+    },
+    {
+      "workerId": "W014",
+      "name": "Tom Hadley",
+      "skills": [
+        "carpentry",
+        "painting",
+        "general"
+      ]
+    },
+    {
+      "workerId": "W015",
+      "name": "Grace Okafor",
+      "skills": [
+        "plumbing",
+        "drainage",
+        "general"
       ]
     }
   ],
@@ -61,6 +87,606 @@
     {
       "workerId": "W004",
       "date": "2026-11-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-04",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-05",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-06",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-07",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-08",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-11",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-13",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-14",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-15",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-18",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-19",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-20",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-21",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-22",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-25",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-26",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-27",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-28",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-01-29",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-01",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-02",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-03",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-04",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-05",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-08",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-09",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-10",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-11",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-15",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-16",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-17",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-18",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-19",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-22",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-23",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-24",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-25",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W013",
+      "date": "2027-02-26",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-04",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-05",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-06",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-07",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-08",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-11",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-13",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-14",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-15",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-18",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-19",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-20",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-21",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-22",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-25",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-26",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-27",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-28",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-01-29",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-01",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-02",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-03",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-04",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-05",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-08",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-09",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-10",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-11",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-15",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-16",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-17",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-18",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-19",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-22",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-23",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-24",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-25",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W014",
+      "date": "2027-02-26",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-04",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-05",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-06",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-07",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-08",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-11",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-13",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-14",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-15",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-18",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-19",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-20",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-21",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-22",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-25",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-26",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-27",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-28",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-01-29",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-01",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-02",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-03",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-04",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-05",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-08",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-09",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-10",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-11",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-12",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-15",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-16",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-17",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-18",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-19",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-22",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-23",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-24",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-25",
+      "availableHours": 8
+    },
+    {
+      "workerId": "W015",
+      "date": "2027-02-26",
       "availableHours": 8
     }
   ]

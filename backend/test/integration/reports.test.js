@@ -46,9 +46,9 @@ dbSuite('reports for the connected scenario', () => {
   test('lists only permitted projects and traces a project period report to records', async () => {
     const projects = await api('get', '/api/projects', viewer)
     expect(projects.status).toBe(200)
-    expect(projects.body.projects.map(project => project.sharedId)).toEqual(['P001'])
+    expect(projects.body.projects.map(project => project.sharedId)).toEqual(['P001', 'P005', 'P006'])
     const managerProjects = await api('get', '/api/projects', manager)
-    expect(managerProjects.body.projects.map(project => project.sharedId)).toEqual(['P001', 'P002'])
+    expect(managerProjects.body.projects.map(project => project.sharedId)).toEqual(['P001', 'P002', 'P005', 'P006'])
     expect((await api('get', '/api/projects/P001/baselines', viewer)).body.baselines).toHaveLength(1)
 
     const report = await api('get', '/api/reports/projects/P001?asOf=2026-11-12&from=2026-11-01&to=2026-11-12', viewer)

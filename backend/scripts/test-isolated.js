@@ -11,8 +11,11 @@ const allSuites = readdirSync(path.join(root, 'test', 'integration'))
 const requested = process.argv.slice(2)
 if (requested.some(name => !allSuites.includes(name))) throw new Error('Unknown integration test file')
 const suites = requested.length ? requested : allSuites
-const baseUrl = process.env.DATABASE_URL
-if (!baseUrl) throw new Error('DATABASE_URL is required')
+const baseUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL
+if (!baseUrl) throw new Error('Set TEST_DATABASE_URL to a local PostgreSQL server')
+if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(new URL(baseUrl).hostname)) {
+  throw new Error('Refusing to run: these tests create and drop databases, so they only run against a local PostgreSQL server. Set TEST_DATABASE_URL to one.')
+}
 
 function run(label, args, env) {
   process.stdout.write(`\n$ ${label}\n`)
